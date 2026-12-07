@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Validador de planeación</title>
+<meta name="claude:search" content="Herramienta institucional para líderes de ficha que valida el formato de planeación pedagógica contra el archivo de ambientes y programas de formación. Marca clases en domingos, festivos de Colombia, Semana Santa, vacaciones y días que no se trabajan según la jornada, revisa la fecha fin de la etapa lectiva y lista los instructores con fechas mal programadas. Interfaz blanca y verde con tarjetas numeradas, parecida a un formulario de gestión académica.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Work+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: institucional, sobrio y claro, como los formularios de gestión académica
+   IDEA: el formulario oficial de dos pasos que el líder llena antes de entregar la planeación
+   PICTURE: encabezado con franja verde y tarjetas numeradas; luego el calendario de la ficha
+   COLOUR and TYPE: verde institucional #39a900 en franjas y acentos, verde oscuro #1d5a0c en títulos y botones, fondo gris verdoso; Work Sans
+   LAYOUT: tarjeta de encabezado centrada, dos tarjetas de pasos, configuración plegable, resultados */
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f2,#0f140e);--panel:light-dark(#fff,#182016);--ink:light-dark(#1b1f1a,#eef2ec);--mut:light-dark(#5c6658,#a9b4a4);--line:light-dark(#dfe6da,#2c3829);--brand:#39a900;--navy:light-dark(#1d5a0c,#2f7d12);--title:light-dark(#1d5a0c,#8fd46a);--green:light-dark(#2f7d12,#6cc24a);--red:light-dark(#c62828,#ef6b6b);--finc:#e0a100;--redbg:light-dark(#fdeceb,#3a1a1a);--greenbg:light-dark(#eaf5e1,#15290f);--offbg:light-dark(#eceeea,#242c22);--mint:light-dark(#e3f4ea,#173320)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 'Work Sans',Arial,Helvetica,sans-serif;overflow-x:clip}
+.band{padding:clamp(16px,2.4vw,28px) max(2.4vw,12px)}.wrap{max-width:1320px;margin:0 auto}
+h1,h2,h3{margin:0;line-height:1.15;text-wrap:balance;color:var(--title)}h2{font-size:21px;font-weight:700;margin-bottom:14px}h3{font-size:16px;font-weight:700}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px}
+button,.btn{font:600 14px 'Work Sans',Arial,sans-serif;min-height:44px;padding:0 18px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--title);cursor:pointer}
+button:hover,.btn:hover{border-color:var(--green)}
+.primary{background:var(--navy);border-color:var(--navy);color:#fff}.primary:hover{background:#174a09}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,.drop:focus-within{outline:3px solid var(--brand);outline-offset:2px}
+input,select{font:15px 'Work Sans',Arial,sans-serif;min-height:44px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+.mut{color:var(--mut)}.small{font-size:13.5px}
+pre,.scroll{overflow-x:auto}code{overflow-wrap:anywhere}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<style>
+.head{position:relative;overflow:hidden;text-align:center;padding:40px 20px 26px}
+.head .stripe{position:absolute;inset:0 0 auto 0;height:16px;width:100%}
+.head .ico{display:block;margin:0 auto 10px}
+.head h1{font-size:clamp(24px,3vw,30px);font-weight:800;letter-spacing:-.01em}
+.head p{margin:10px auto 0;max-width:62ch;color:var(--mut);font-size:14px}
+.pill{display:inline-block;margin-top:14px;padding:5px 14px;border-radius:99px;background:var(--mint);border:1px solid light-dark(#b9dfc6,#2c5a36);color:var(--title);font-size:12.5px;font-weight:600}
+</style>
+<header class="band" style="padding-bottom:0"><div class="wrap">
+  <div class="card head">
+    <svg class="stripe" viewBox="0 0 1200 16" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="gs" x1="0" x2="1"><stop offset="0" stop-color="#1d5a0c"/><stop offset=".5" stop-color="#39a900"/><stop offset="1" stop-color="#1d5a0c"/></linearGradient></defs><path d="M0 0H1200V7C900 13 300 13 0 7Z" fill="url(#gs)"/></svg>
+    <!-- Lugar del logo: si el centro lo autoriza, reemplaza este ícono por el logo oficial -->
+    <svg class="ico" width="52" height="52" viewBox="0 0 52 52" aria-hidden="true"><rect x="6" y="10" width="40" height="36" rx="6" fill="none" stroke="#39a900" stroke-width="3.5"/><path d="M6 20h40" stroke="#39a900" stroke-width="3.5"/><path d="M16 5v10M36 5v10" stroke="#39a900" stroke-width="3.5" stroke-linecap="round"/><path d="M17 32l6 6 12-12" fill="none" stroke="#1d5a0c" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <h1>Validador de Planeación</h1>
+    <p>Revisa las fechas de clase de tu planeación pedagógica contra el calendario: festivos, domingos, Semana Santa, vacaciones, días de tu jornada y fecha fin de la etapa lectiva.</p>
+    <span class="pill">Planeación pedagógica · San Gil</span>
+  </div>
+</div></header>
+
+<style>
+.steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.step{display:flex;flex-direction:column;gap:14px}
+.num{display:grid;place-items:center;width:22px;height:22px;border:2px solid var(--brand);border-radius:50%;color:var(--title);font-size:11.5px;font-weight:700}
+.step h2{margin:8px 0 2px;font-size:19px}.step .sub{margin:0;color:var(--mut);font-size:13.5px}
+.lab{display:block;font-size:12.5px;font-weight:700;margin-bottom:7px;color:var(--ink)}
+.drop{position:relative;display:grid;place-items:center;text-align:center;min-height:118px;border:1.5px dashed light-dark(#c9d1c4,#3b4a37);border-radius:10px;padding:18px;background:var(--panel);cursor:pointer;transition:border-color .2s,background .2s}
+.drop:hover,.drop.over{border-color:var(--brand);background:light-dark(#f8fbf5,#1c2619)}
+.drop.ok{border-style:solid;border-color:var(--green);background:var(--greenbg)}
+.drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.drop b{display:block;font-size:14px;font-weight:600}.drop span{display:block;font-size:12px;color:var(--mut);overflow-wrap:anywhere;margin-top:2px}
+.drop .t-ok{display:none}.drop.ok .t-ok{display:block;color:var(--title)}.drop.ok .t-def{display:none}
+.ambcard{display:flex;gap:12px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:12px 14px;background:var(--panel)}
+.ambcard.ok{border-color:light-dark(#bfe0a9,#2f5a22);background:var(--greenbg)}.ambcard.no{border-color:var(--red);background:var(--redbg)}
+.ambcard svg{flex:none;width:34px;height:34px}.ambcard b{display:block;font-size:14px;font-weight:600}.ambcard span{display:block;font-size:12.5px;overflow-wrap:anywhere}
+.btn{display:inline-flex;align-items:center;position:relative;overflow:hidden}.btn input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.ambActs{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.ficha-in{width:100%;font-size:18px;font-weight:600;letter-spacing:.03em}.ficha-in::placeholder{font-weight:400;font-size:15px;letter-spacing:0;color:light-dark(#8a9386,#7d8a78)}
+#fichaHint{font-size:13.5px;margin-top:8px;display:block}
+#fichaHint .sug{min-height:34px;padding:0 12px;margin-left:6px}
+.ficha-ok{color:var(--green);font-weight:700}.ficha-no{color:var(--red);font-weight:700}
+.go{align-self:flex-start;margin-top:auto}
+.cfg{margin-top:16px;padding:0}
+.cfg>summary{cursor:pointer;font-weight:700;color:var(--title);min-height:56px;display:flex;align-items:center;gap:10px;padding:0 20px;list-style:none}
+.cfg>summary::-webkit-details-marker{display:none}
+.cfg>summary::after{content:'';margin-left:auto;width:9px;height:9px;border-right:2px solid var(--mut);border-bottom:2px solid var(--mut);transform:rotate(45deg);transition:transform .2s}
+.cfg[open]>summary::after{transform:rotate(-135deg)}
+.cfg .in{padding:4px 20px 22px;border-top:1px solid var(--line)}
+.days{margin:8px 0 14px}
+.per{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) auto;gap:8px;margin-bottom:8px;align-items:center}
+@media(max-width:760px){.steps{grid-template-columns:minmax(0,1fr)}.per{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.per input:first-child{grid-column:1/-1}}
+</style>
+<main>
+<section class="band" style="padding-bottom:4px"><div class="wrap">
+  <div class="steps">
+    <div class="card step">
+      <div><span class="num">1</span><h2>Planeación pedagógica</h2><p class="sub">Revisa el archivo de ambientes y sube tu formato.</p></div>
+      <div><span class="lab">Ambientes y programas de formación</span>
+        <div class="ambcard" id="ambBox"><span class="mut">Buscando el archivo de ambientes…</span></div></div>
+      <div><span class="lab">Formato de planeación pedagógica</span>
+        <label class="drop" id="dropB">
+          <input type="file" id="fileB" accept=".xls,.xlsx" aria-label="Formato de planeación pedagógica">
+          <div><b class="t-def">Elegir archivo Excel</b><b class="t-ok">Planeación cargada</b><span id="nameB">.xlsx o .xls</span></div>
+        </label></div>
+    </div>
+    <div class="card step">
+      <div><span class="num">2</span><h2>Ficha</h2><p class="sub">Escribe tu número de ficha para ver el resultado.</p></div>
+      <div><label class="lab" for="ficha">Número de ficha</label>
+        <input id="ficha" class="ficha-in" inputmode="numeric" autocomplete="off" placeholder="Ej.: 1234567">
+        <span id="fichaHint">Primero carga el formato de planeación.</span></div>
+      <button type="button" class="primary go" id="verRes">Ver resultado</button>
+    </div>
+  </div>
+
+  <details class="card cfg" id="cfgBox">
+    <summary><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path fill="var(--brand)" d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.4 7.4 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7.4 7.4 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>Configuración</summary>
+    <div class="in">
+    <h3 style="margin:16px 0 8px">Archivo de ambientes por defecto</h3>
+    <div id="cfgAmb"></div>
+    <h3 style="margin:22px 0 4px">Reglas del calendario</h3>
+    <div class="days" id="days"></div>
+    <p class="small mut" style="margin:0 0 10px">Si hay otro periodo sin clase (por ejemplo, una jornada institucional), agrégalo aquí.</p>
+    <div id="pers"></div>
+    <button type="button" id="addPer">Agregar periodo sin clase</button>
+    <details style="margin-top:14px"><summary class="small" style="cursor:pointer;min-height:36px;display:flex;align-items:center">Ver festivos del año</summary><div id="holList" class="small mut"></div></details>
+    </div>
+  </details>
+</div></section>
+
+<style>
+.empty{display:grid;place-items:center;text-align:center;padding:48px 16px;color:var(--mut)}
+.alert{display:flex;gap:14px;align-items:flex-start;border-radius:10px;padding:16px 18px;margin-bottom:16px}
+.alert.bad{background:var(--redbg);border:1px solid var(--red)}.alert.good{background:var(--greenbg);border:1px solid var(--green)}
+.alert svg{flex:none;margin-top:2px}.alert b{font-size:18px;display:block}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.stat strong{display:block;font-size:clamp(26px,3.5vw,36px);line-height:1.1}.stat span{font-size:14px;color:var(--mut)}
+.stat.r strong{color:var(--red)}.stat.g strong{color:var(--green)}
+.fin{display:flex;gap:12px;align-items:flex-start;margin-bottom:24px}
+.fin .dot{flex:none;width:14px;height:14px;border-radius:50%;margin-top:5px}
+@media(max-width:700px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<section class="band" style="padding-top:20px"><div class="wrap" id="out">
+  <div class="empty card"><div>
+    <svg width="120" height="96" viewBox="0 0 120 96" aria-hidden="true"><rect x="10" y="10" width="100" height="78" rx="8" fill="var(--offbg)"/><rect x="10" y="10" width="100" height="18" rx="8" fill="var(--navy)"/><g fill="var(--panel)"><rect x="20" y="36" width="14" height="12" rx="2"/><rect x="40" y="36" width="14" height="12" rx="2"/><rect x="60" y="36" width="14" height="12" rx="2"/><rect x="80" y="36" width="14" height="12" rx="2"/><rect x="20" y="54" width="14" height="12" rx="2"/><rect x="60" y="54" width="14" height="12" rx="2"/><rect x="80" y="54" width="14" height="12" rx="2"/><rect x="20" y="72" width="14" height="10" rx="2"/></g><rect x="40" y="54" width="14" height="12" rx="2" fill="var(--red)"/><rect x="40" y="72" width="14" height="10" rx="2" fill="var(--green)"/></svg>
+    <p style="margin:12px 0 0">Carga los dos archivos para ver el resultado.</p>
+  </div></div>
+</div></section>
+</main>
+
+<style>
+.inst{background:var(--panel);border:1px solid var(--line);border-left:5px solid var(--red);border-radius:12px;padding:16px;margin-bottom:12px}
+.inst header{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.inst h3{flex:1 1 300px}.inst .n{color:var(--red);font-weight:700;white-space:nowrap}
+.inst ul{margin:10px 0 0;padding-left:18px}.inst li{margin:4px 0}
+.why{color:var(--red);font-weight:600}
+.cal{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:14px}
+.mon{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px}
+.mon h3{font-size:15px;margin-bottom:8px;text-transform:capitalize}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;font-size:13px;text-align:center}
+.grid i{font-style:normal;color:var(--mut);font-size:12px}
+.grid span{display:grid;place-items:center;aspect-ratio:1;border-radius:5px}
+.grid .cls{background:var(--navy);color:#fff}.grid .bad{background:var(--red);color:#fff;font-weight:700}
+.grid .off{background:var(--offbg);color:var(--mut);text-decoration:line-through}
+.grid .fin{outline:3px solid var(--finc);outline-offset:-3px;font-weight:700}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin:0 0 14px;font-size:14px}
+.legend span{display:inline-flex;align-items:center;gap:6px}.legend i{width:16px;height:16px;border-radius:4px;display:inline-block}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+th,td{padding:9px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:14px}
+th{font-size:13px;color:var(--mut)}td.d{white-space:nowrap}
+.tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:13px;font-weight:600}
+.tag.ok{background:var(--greenbg);color:var(--green)}.tag.no{background:var(--redbg);color:var(--red)}
+.sec{margin-top:32px}.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.warn{background:var(--panel);border:1px solid var(--line);border-left:5px solid #c98a00;border-radius:10px;padding:12px 16px;margin-bottom:10px;font-size:14px}
+</style>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm=s=>String(s??'').normalize('NFD').replace(/[̀-ͯ]/g,'').toUpperCase().replace(/\s+/g,' ').trim();
+const clean=s=>String(s??'').replace(/\s+/g,' ').trim();
+const DIAS=['domingo','lunes','martes','miércoles','jueves','viernes','sábado'];
+const MESES=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+const MESMAP={ENERO:1,FEBRERO:2,MARZO:3,ABRIL:4,MAYO:5,JUNIO:6,JULIO:7,AGOSTO:8,SEPTIEMBRE:9,SETIEMBRE:9,OCTUBRE:10,NOVIEMBRE:11,DICIEMBRE:12};
+
+/* ---------- fechas (todo en UTC para evitar corrimientos) ---------- */
+const mk=(y,m,d)=>{const t=new Date(Date.UTC(y,m-1,d));return t.getUTCFullYear()===y&&t.getUTCMonth()===m-1&&t.getUTCDate()===d?t:null};
+const key=t=>t.toISOString().slice(0,10);
+const fromKey=k=>{const[y,m,d]=k.split('-').map(Number);return new Date(Date.UTC(y,m-1,d))};
+const addD=(t,n)=>new Date(t.getTime()+n*864e5);
+const dow=k=>fromKey(k).getUTCDay();
+const larga=k=>{const t=fromKey(k);return `${DIAS[t.getUTCDay()]} ${t.getUTCDate()} de ${MESES[t.getUTCMonth()]} de ${t.getUTCFullYear()}`};
+const corta=k=>{const t=fromKey(k);return `${DIAS[t.getUTCDay()].slice(0,3)} ${t.getUTCDate()} ${MESES[t.getUTCMonth()].slice(0,3)} ${t.getUTCFullYear()}`};
+const serial=n=>new Date(Date.UTC(1899,11,30)+Math.round(n)*864e5);
+function toDate(v){
+  if(v==null||v==='')return null;
+  if(typeof v==='number')return v>20000&&v<80000?serial(v):null;
+  const s=String(v).trim();let m;
+  if(m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))return mk(+m[1],+m[2],+m[3]);
+  if(m=s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/))return mk(+m[3],+m[2],+m[1]);
+  return null;
+}
+
+/* ---------- festivos de Colombia (Ley Emiliani) ---------- */
+function pascua(y){const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=(h+l-7*m+114)%31+1;return mk(y,mo,da)}
+const lunes=t=>{while(t.getUTCDay()!==1)t=addD(t,1);return t};
+const cacheF={},apiF={},estadoF={}; // estadoF[año]: 'cargando' | 'api' | 'local'
+const API_FEST=y=>`https://date.nager.at/api/v3/PublicHolidays/${y}/CO`;
+async function cargarFestivosAPI(years){
+  const pend=[...years].filter(y=>y>1900&&!estadoF[y]);if(!pend.length)return;
+  for(const y of pend)estadoF[y]='cargando';
+  await Promise.all(pend.map(async y=>{
+    try{
+      const ctl=new AbortController(),t=setTimeout(()=>ctl.abort(),6000);
+      const r=await fetch(API_FEST(y),{signal:ctl.signal});clearTimeout(t);
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      const L=(await r.json()).filter(h=>h&&h.global!==false&&/^\d{4}-\d{2}-\d{2}$/.test(h.date)&&h.date.startsWith(y+'-')).map(h=>[h.date,String(h.localName||h.name||'Festivo')]);
+      if(L.length<12)throw new Error('respuesta incompleta');
+      apiF[y]=L.sort((a,b)=>a[0].localeCompare(b[0]));estadoF[y]='api';
+    }catch(e){estadoF[y]='local'}
+    delete cacheF[y];
+  }));
+  drawHol();run();
+}
+function festivos(y){
+  if(cacheF[y])return cacheF[y];
+  const E=pascua(y),L=[
+    [mk(y,1,1),'Año Nuevo'],[lunes(mk(y,1,6)),'Reyes Magos'],[lunes(mk(y,3,19)),'San José'],
+    [addD(E,-3),'Jueves Santo'],[addD(E,-2),'Viernes Santo'],[mk(y,5,1),'Día del Trabajo'],
+    [addD(E,43),'Ascensión del Señor'],[addD(E,64),'Corpus Christi'],[addD(E,71),'Sagrado Corazón'],
+    [lunes(mk(y,6,29)),'San Pedro y San Pablo'],...(y>=2026?[[lunes(mk(y,7,9)),'Virgen de Chiquinquirá (Ley 2578 de 2026)']]:[]),[mk(y,7,20),'Día de la Independencia'],[mk(y,8,7),'Batalla de Boyacá'],
+    [lunes(mk(y,8,15)),'Asunción de la Virgen'],[lunes(mk(y,10,12)),'Día de la Raza'],[lunes(mk(y,11,1)),'Todos los Santos'],
+    [lunes(mk(y,11,11)),'Independencia de Cartagena'],[mk(y,12,8),'Inmaculada Concepción'],[mk(y,12,25),'Navidad']];
+  // fuente: la API si respondió para ese año; si no, el cálculo local (Ley Emiliani + Pascua)
+  const list=apiF[y]||L.map(([t,n])=>[key(t),n]).sort();
+  const map={};for(const[k,n]of list)map[k]=n;
+  const santa={};for(let i=-3;i<=0;i++)santa[key(addD(E,i))]=1; // lun-mié de Semana Santa sí hay clase
+  return cacheF[y]={map,santa,list,fuente:apiF[y]?'api':'local'};
+}
+
+/* ---------- configuración (recordada en este navegador) ---------- */
+const VAC={n:'Vacaciones de mitad de año',a:'06-28',b:'07-03'};
+let cfg={pers:[]};
+try{const s=JSON.parse(localStorage.getItem('valPlanCfg2')||'null');if(s&&Array.isArray(s.pers))cfg=s}catch(e){}
+const saveCfg=()=>{try{localStorage.setItem('valPlanCfg2',JSON.stringify(cfg))}catch(e){}};
+let jornada='';
+const esNoche=()=>norm(jornada).includes('NOCHE');
+const diasOK=()=>esNoche()?[1,2,3,4,5,6]:[1,2,3,4,5];
+const enVac=k=>{const md=k.slice(5);return md>=VAC.a&&md<=VAC.b};
+const enPer=k=>cfg.pers.some(p=>p.a&&p.b&&k>=p.a&&k<=p.b);
+function drawCfg(){
+  $('#days').innerHTML=`<p style="margin:0"><b>Jornada mañana o tarde:</b> lunes a viernes.<br><b>Jornada noche:</b> lunes a sábado.<br><b>Semana Santa:</b> lunes, martes y miércoles hay clase; de jueves a domingo no.<br><b>Vacaciones de mitad de año:</b> 28 de junio al 3 de julio, todos los años.</p><p class="small mut" style="margin:6px 0 0">${jornada?`La ficha elegida es de jornada <b>${esc(jornada.toLowerCase())}</b>: se valida de lunes a ${esNoche()?'sábado':'viernes'}.`:'La jornada se toma de la ficha elegida; si no la trae, se asume lunes a viernes.'}</p>`;
+  $('#pers').innerHTML=cfg.pers.map((p,i)=>`<div class="per"><input data-i="${i}" data-f="n" value="${esc(p.n)}" aria-label="Nombre del periodo" placeholder="Nombre del periodo"><input type="date" data-i="${i}" data-f="a" value="${esc(p.a)}" aria-label="Desde"><input type="date" data-i="${i}" data-f="b" value="${esc(p.b)}" aria-label="Hasta"><button type="button" data-del="${i}" aria-label="Quitar periodo">Quitar</button></div>`).join('');
+}
+$('#pers').addEventListener('change',e=>{const i=e.target.dataset.i;if(i==null)return;cfg.pers[i][e.target.dataset.f]=e.target.value;saveCfg();run()});
+$('#pers').addEventListener('click',e=>{const i=e.target.dataset.del;if(i==null)return;cfg.pers.splice(+i,1);saveCfg();drawCfg();run()});
+$('#addPer').addEventListener('click',()=>{cfg.pers.push({n:'Periodo sin clase',a:'',b:''});saveCfg();drawCfg()});
+drawCfg();
+
+/* ---------- lectura de Excel ---------- */
+let fichas=null,plan=null,elegida=null;
+function rowsOf(ws){
+  for(const m of ws['!merges']||[]){const tl=ws[XLSX.utils.encode_cell(m.s)];if(!tl)continue;
+    for(let r=m.s.r;r<=m.e.r;r++)for(let c=m.s.c;c<=m.e.c;c++){const a=XLSX.utils.encode_cell({r,c});if(!ws[a])ws[a]={...tl}}}
+  const off=ws['!ref']?XLSX.utils.decode_range(ws['!ref']).s.r:0;
+  return{rows:XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null,blankrows:true}),off};
+}
+const findCol=(row,fn)=>row?row.findIndex(c=>fn(norm(c))):-1;
+
+function leerAmbientes(wb){
+  const out=new Map();
+  for(const name of wb.SheetNames){
+    const{rows}=rowsOf(wb.Sheets[name]);
+    const h=rows.findIndex(r=>r&&r.some(c=>norm(c)==='FICHA')&&r.some(c=>norm(c).includes('FECHA FIN')));
+    if(h<0)continue;const H=rows[h];
+    const c={f:findCol(H,s=>s==='FICHA'),p:findCol(H,s=>s.includes('PROGRAMA')),i:findCol(H,s=>s.includes('INSTRUCTOR')),fin:findCol(H,s=>s.includes('FECHA FIN')),s:findCol(H,s=>s==='SEDE'),j:findCol(H,s=>s==='JORNADA')};
+    for(const r of rows.slice(h+1)){
+      if(!r)continue;const f=String(r[c.f]??'').replace(/\.0+$/,'').trim();const fin=toDate(r[c.fin]);
+      if(!/^\d{5,}$/.test(f)||!fin||out.has(f))continue;
+      out.set(f,{ficha:f,prog:clean(r[c.p]),inst:clean(r[c.i]),fin:key(fin),sede:c.s>=0?clean(r[c.s]):'',jor:c.j>=0?clean(r[c.j]):'',hoja:name});
+    }
+  }
+  return[...out.values()];
+}
+
+function textoFecha(v){ // fecha suelta tipo "OCTUBRE 01 DE 2026" o celda de fecha
+  const t=toDate(v);if(t)return key(t);
+  const s=norm(v);const mes=Object.keys(MESMAP).find(m=>s.includes(m));const y=s.match(/\b(19|20)\d{2}\b/);const d=s.replace(/\b(19|20)\d{2}\b/,'').match(/\b\d{1,2}\b/);
+  return mes&&y&&d&&mk(+y[0],MESMAP[mes],+d[0])?key(mk(+y[0],MESMAP[mes],+d[0])):null;
+}
+function parseCelda(v){
+  const res={fechas:[],err:[],omit:false};
+  if(v==null||clean(v)==='')return res;
+  const t0=toDate(v);if(t0){res.fechas.push({y:t0.getUTCFullYear(),m:t0.getUTCMonth()+1,d:t0.getUTCDate()});return res}
+  const t=norm(v);if(/A ?PARTIR/.test(t)){res.omit=true;return res}
+  let pend=[],sinAnio=[],mesSuelto=null;
+  for(const tok of t.match(/\d+|[A-Z]+/g)||[]){
+    if(/^\d+$/.test(tok)){
+      if(tok.length===4){
+        if(pend.length&&mesSuelto){for(const d of pend)sinAnio.push({m:mesSuelto,d});pend=[]}
+        if(pend.length){res.err.push(`días sin mes: ${pend.join(', ')}`);pend=[]}
+        for(const x of sinAnio)x.y=+tok;res.fechas.push(...sinAnio);sinAnio=[];mesSuelto=null;
+      }else{const n=+tok;if(n>=1&&n<=31)pend.push(n);else res.err.push(`número raro: ${tok}`)}
+    }else if(MESMAP[tok]){
+      if(pend.length){for(const d of pend)sinAnio.push({m:MESMAP[tok],d});pend=[];mesSuelto=null}else mesSuelto=MESMAP[tok];
+    }
+  }
+  if(pend.length&&mesSuelto){for(const d of pend)sinAnio.push({m:mesSuelto,d});pend=[]}
+  if(pend.length)res.err.push(`días sin mes: ${pend.join(', ')}`);
+  for(const x of sinAnio){x.inf=true;res.fechas.push(x)}
+  if(!res.fechas.length&&!res.err.length)res.err.push('no se encontró ninguna fecha');
+  return res;
+}
+
+function leerPlan(wb){
+  const name=wb.SheetNames.find(n=>norm(n).includes('PLANEACION'))||wb.SheetNames[wb.SheetNames.length-1];
+  const{rows,off}=rowsOf(wb.Sheets[name]);
+  const h=rows.findIndex(r=>r&&r.some(c=>norm(c)==='COMPETENCIA')&&r.some(c=>norm(c).includes('RESULTADOS')));
+  if(h<0)throw new Error('No encontré la fila de encabezados (COMPETENCIA / RESULTADOS DE APRENDIZAJE) en la hoja de planeación.');
+  const H=rows[h],H2=rows[h+1]||[];
+  let cF=findCol(H,s=>s.startsWith('FECHA'));if(cF<0)cF=findCol(H,s=>s.includes('OBSERVACIONES'));
+  if(cF<0)throw new Error('No encontré la columna de fechas (OBSERVACIONES o FECHA).');
+  let cI=findCol(H,s=>s.includes('INSTRUCTOR'));if(cI<0)cI=findCol(H2,s=>s.includes('INSTRUCTOR'));
+  const cC=findCol(H,s=>s==='COMPETENCIA'),cR=findCol(H,s=>s.includes('RESULTADOS')),cA=findCol(H,s=>s.startsWith('FASE'));
+  const meta={prog:'',elab:null,equipo:'',proy:''};
+  for(const r of rows.slice(0,h)){if(!r)continue;const lab=norm(r[0]);const val=r.slice(1).find(x=>x!=null&&clean(x)!==''&&norm(x)!==lab);
+    if(lab.includes('DENOMINACION DEL PROGRAMA'))meta.prog=clean(val);
+    else if(lab.includes('FECHA DE ELABORACION'))meta.elab=textoFecha(val);
+    else if(lab.includes('EQUIPO DE GESTION CURRICULAR'))meta.equipo=clean(val);
+    else if(lab.includes('CODIGO DEL PROYECTO'))meta.proy=clean(val)}
+  const filas=[];
+  rows.forEach((r,i)=>{
+    if(i<=h||!r)return;const comp=clean(r[cC]);const raw=r[cF];
+    if(!comp&&(raw==null||clean(raw)===''))return;if(norm(r[cC]).startsWith('HORAS')||norm(r[cC])==='COMPETENCIA'||norm(raw).startsWith('OBSERVACIONES'))return;
+    filas.push({fila:i+off+1,fase:clean(r[cA]),comp,ra:clean(r[cR]),inst:cI>=0?clean(r[cI]):'',raw:clean(raw),p:parseCelda(raw)});
+  });
+  // año asumido cuando la celda no lo trae
+  let ref=meta.elab;if(!ref){const y=filas.flatMap(f=>f.p.fechas).find(x=>x.y);ref=y?`${y.y}-01-01`:`${new Date().getFullYear()}-01-01`}
+  const refT=addD(fromKey(ref),-45);
+  for(const f of filas){f.dates=[];for(const x of f.p.fechas){
+    let y=x.y;if(!y){y=fromKey(ref).getUTCFullYear();const t=mk(y,x.m,x.d);if(t&&t<refT)y++}
+    const t=mk(y,x.m,x.d);if(!t){f.p.err.push(`fecha imposible: ${x.d}/${x.m}/${y}`);continue}
+    f.dates.push({k:key(t),inf:!!x.inf})}}
+  return{hoja:name,meta,filas};
+}
+
+/* ---------- emparejar ficha ---------- */
+const nucleo=s=>norm(s).replace(/^(TN|TO|TECNICO EN|TECNOLOGO EN|TECNICO|TECNOLOGO)\s+/,'').replace(/^(EN )/,'').trim();
+const nivel=s=>{const n=norm(s);return /^(TN|TECNICO)/.test(n)?'T':/^(TO|TECNOLOGO)/.test(n)?'G':''};
+function puntaje(fi){
+  if(!plan)return 0;const m=plan.meta;let p=0;
+  if(nucleo(fi.prog)&&nucleo(fi.prog)===nucleo(m.prog))p+=4;else if(nucleo(m.prog).includes(nucleo(fi.prog))&&nucleo(fi.prog).length>5)p+=2;
+  if(nivel(fi.prog)&&nivel(fi.prog)===nivel(m.prog))p+=1;
+  const toks=norm(fi.inst).split(' ').filter(w=>w.length>2);if(toks.length&&toks.filter(w=>norm(m.equipo).includes(w)).length>=Math.min(2,toks.length))p+=3;
+  if(m.elab&&fi.fin>=m.elab)p+=1;
+  return p;
+}
+function drawFichas(){
+  const inp=$('#ficha'),v=inp.value.replace(/\D/g,''),hint=$('#fichaHint');
+  const fi=fichas&&v?fichas.find(f=>f.ficha===v):null;elegida=fi?fi.ficha:null;
+  try{localStorage.setItem('valPlanFicha',v)}catch(e){}
+  if(!v){
+    const best=fichas&&plan?fichas.map(f=>({...f,s:puntaje(f)})).sort((a,b)=>b.s-a.s)[0]:null;
+    hint.innerHTML=best&&best.s>=5?`Escríbelo para ver tu resultado. Según la planeación podría ser la <button type="button" class="sug" data-f="${esc(best.ficha)}">${esc(best.ficha)}</button>`:(fichas&&plan?'Escríbelo para ver tu resultado.':'Primero carga el formato de planeación.');
+  }else if(!fichas)hint.textContent='Carga el archivo de ambientes para buscar tu ficha.';
+  else if(!fi)hint.innerHTML=`<span class="ficha-no">La ficha ${esc(v)} no está en el archivo de ambientes.</span>`;
+  else hint.innerHTML=`<span class="ficha-ok">${esc(fi.prog)}</span> · líder ${esc(fi.inst)} · ${fi.jor?'jornada '+esc(fi.jor.toLowerCase()):'jornada sin dato'} · fin lectiva ${esc(fi.fin.split('-').reverse().join('/'))}`;
+}
+$('#ficha').addEventListener('input',()=>{drawFichas();run()});
+$('#fichaHint').addEventListener('click',e=>{const f=e.target.dataset.f;if(f){$('#ficha').value=f;drawFichas();run()}});
+try{$('#ficha').value=localStorage.getItem('valPlanFicha')||''}catch(e){}
+
+/* ---------- validación ---------- */
+function motivos(k,fin){
+  const r=[],d=dow(k),F=festivos(+k.slice(0,4));
+  if(d===0)r.push('Domingo');else if(!diasOK().includes(d))r.push(d===6?'Sábado (solo hay clase los sábados en jornada noche)':`No se trabaja los ${DIAS[d]}`);
+  if(F.map[k])r.push(`Festivo: ${F.map[k]}`);
+  if(F.santa[k])r.push('Semana Santa (de jueves a domingo no hay clase)');
+  if(enVac(k))r.push(VAC.n);
+  for(const p of cfg.pers)if(p.a&&p.b&&k>=p.a&&k<=p.b)r.push(p.n||'Periodo sin clase');
+  if(fin&&k>fin)r.push('Después de la fecha fin lectiva');
+  return r;
+}
+const bloqueado=k=>{const d=dow(k),F=festivos(+k.slice(0,4));return d===0||!diasOK().includes(d)||!!F.map[k]||!!F.santa[k]||enVac(k)||enPer(k)};
+
+let reporte='';
+function run(){
+  drawHol();
+  if(!fichas||!plan){return}
+  const fi=fichas.find(f=>f.ficha===elegida),fin=fi?.fin||null;
+  {const ys=new Set();for(const f of plan.filas)for(const d of f.dates)ys.add(+d.k.slice(0,4));if(fin)ys.add(+fin.slice(0,4));cargarFestivosAPI(ys)}
+  if(!fi){$('#out').innerHTML=`<div class="empty card"><p style="margin:0">Escribe tu número de ficha (paso 2) para ver qué instructores tienen fechas mal programadas.</p></div>`;return}
+  if((fi?.jor||'')!==jornada){jornada=fi?.jor||'';drawCfg()}
+  const ses=[];for(const f of plan.filas)for(const d of f.dates)ses.push({...f,k:d.k,inf:d.inf,why:motivos(d.k,fin)});
+  ses.sort((a,b)=>a.k.localeCompare(b.k)||a.fila-b.fila);
+  const malas=ses.filter(s=>s.why.length);
+  const grupos=new Map();for(const s of malas){const g=s.comp||'Sin competencia';if(!grupos.has(g))grupos.set(g,[]);grupos.get(g).push(s)}
+  const ult=ses.length?ses[ses.length-1].k:null;
+  // fecha fin
+  let finTxt,finOk=false;
+  if(!fin)finTxt='Elige la ficha para comparar con la fecha fin lectiva.';
+  else if(!ult)finTxt='La planeación no tiene fechas de clase.';
+  else if(ult===fin){finOk=true;finTxt=`La última clase programada coincide con la fecha fin lectiva: ${larga(fin)}.`}
+  else if(ult<fin){let n=0;for(let t=addD(fromKey(ult),1);key(t)<=fin;t=addD(t,1))if(!bloqueado(key(t)))n++;
+    finTxt=`La programación termina el ${larga(ult)}, antes de la fecha fin lectiva (${larga(fin)}). Quedan ${n} día${n===1?'':'s'} de clase sin programar.`}
+  else{const n=ses.filter(s=>s.k>fin).length;finTxt=`Hay ${n} clase${n===1?'':'s'} después de la fecha fin lectiva (${larga(fin)}). La última está el ${larga(ult)}.`}
+  if(fin&&bloqueado(fin))finTxt+=` Ojo: la fecha fin lectiva cae en un día sin clase (${motivos(fin,null).join(', ')}).`;
+  const errs=plan.filas.filter(f=>f.p.err.length),inf=plan.filas.filter(f=>f.dates.some(d=>d.inf)),omit=plan.filas.filter(f=>f.p.omit);
+  const okIcon=`<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13" fill="var(--green)"/><path d="M8 14.5l4 4 8-9" stroke="#fff" stroke-width="3" fill="none"/></svg>`;
+  const badIcon=`<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 2l13 23H1z" fill="var(--red)"/><path d="M14 10v7" stroke="#fff" stroke-width="3"/><circle cx="14" cy="21" r="1.8" fill="#fff"/></svg>`;
+  const todoOk=!malas.length&&finOk;
+  let h=`<div class="alert ${todoOk?'good':'bad'}" role="alert">${todoOk?okIcon:badIcon}<div><b>${todoOk?'La planeación cumple todas las reglas':malas.length?`${grupos.size} instructor${grupos.size===1?'':'es'} con clases en días sin clase`:'Las fechas están bien, pero la fecha fin no coincide'}</b>${esc(plan.meta.prog)}${fi?` · Ficha ${esc(fi.ficha)} · ${esc(fi.sede)} · jornada ${esc((fi.jor||'sin dato').toLowerCase())} (clases de lunes a ${esNoche()?'sábado':'viernes'})`:''}</div></div>`;
+  h+=`<div class="stats"><div class="stat"><strong>${ses.length}</strong><span>clases programadas</span></div><div class="stat ${malas.length?'r':'g'}"><strong>${malas.length}</strong><span>en días sin clase</span></div><div class="stat ${grupos.size?'r':'g'}"><strong>${grupos.size}</strong><span>instructores con alerta</span></div><div class="stat ${finOk?'g':'r'}"><strong>${finOk?'Sí':'No'}</strong><span>coincide la fecha fin</span></div></div>`;
+  const ysU=[...new Set(ses.map(s=>+s.k.slice(0,4)))].sort(),est=ysU.map(y=>estadoF[y]);
+  const fuenteTxt=est.includes('cargando')?'Consultando los festivos en la API…':est.every(e=>e==='api')?'Festivos tomados de la API Nager.Date.':est.every(e=>e!=='api')?'La API de festivos no respondió: se usaron los festivos calculados por la página.':`Festivos de la API para ${ysU.filter(y=>estadoF[y]==='api').join(', ')}; calculados por la página para ${ysU.filter(y=>estadoF[y]!=='api').join(', ')}.`;
+  h+=`<p class="small mut" style="margin:-8px 0 16px">${esc(fuenteTxt)}</p>`;
+  h+=`<div class="card fin"><span class="dot" style="background:${finOk?'var(--green)':'var(--red)'}"></span><div><b>Fecha fin de la etapa lectiva</b><br>${esc(finTxt)}</div></div>`;
+  const np=nucleo(plan.meta.prog),nf=nucleo(fi.prog);
+  if(np&&nf&&np!==nf&&!np.includes(nf)&&!nf.includes(np))h+=`<div class="warn"><b>Revisa los archivos:</b> la planeación es de «${esc(plan.meta.prog)}» y tu ficha ${esc(fi.ficha)} es de «${esc(fi.prog)}».</div>`;
+  if(fi&&!fi.jor)h+=`<div class="warn">La ficha ${esc(fi.ficha)} no trae jornada en el archivo de ambientes; se validó de lunes a viernes.</div>`;
+  for(const f of errs)h+=`<div class="warn">Fila ${f.fila}: no pude leer bien «${esc(f.raw)}» (${esc(f.p.err.join('; '))}).</div>`;
+  if(inf.length)h+=`<div class="warn">Fila${inf.length>1?'s':''} ${inf.map(f=>f.fila).join(', ')}: las fechas no traen año; se asumió el año más probable según la fecha de elaboración.</div>`;
+  if(omit.length)h+=`<div class="warn">Fila${omit.length>1?'s':''} ${omit.map(f=>f.fila).join(', ')}: «${esc(omit[0].raw)}» no es una lista de días; no se valida.</div>`;
+  // alertas por instructor
+  h+=`<div class="sec"><div class="row"><h2 style="margin:0">Instructores con fechas mal programadas</h2><button type="button" class="primary" id="copyAll">Copiar reporte completo</button></div>`;
+  if(!grupos.size)h+=`<p class="mut">Ningún instructor tiene clases en días sin clase.</p>`;
+  let gi=0;const textos=[];
+  for(const[g,L]of grupos){
+    const perf=[...new Set(L.map(s=>s.inst||'Sin instructor asignado en la planeación'))].join(' / ');
+    const txt=`ALERTA - ${plan.meta.prog} - Ficha ${fi.ficha}\nCompetencia: ${g}\nInstructor (perfil): ${perf}\nTiene ${L.length} clase(s) programada(s) en días sin clase:\n`+L.map(s=>`- ${larga(s.k)} (fila ${s.fila}): ${s.why.join(', ')}`).join('\n');
+    textos.push(txt);
+    const gc=g.length>120?g.slice(0,117).replace(/\s+\S*$/,'')+'…':g;
+    h+=`<article class="inst"><header><h3 title="${esc(g)}">${esc(gc)}</h3><span class="n">${L.length} clase${L.length===1?'':'s'}</span></header><p class="small mut" style="margin:6px 0 0">Instructor: ${esc(perf.length>160?perf.slice(0,157)+'…':perf)}</p><ul>${L.map(s=>`<li><b>${esc(corta(s.k))}</b> · fila ${s.fila} · <span class="why">${esc(s.why.join(', '))}</span></li>`).join('')}</ul><button type="button" data-copy="${gi++}" style="margin-top:10px">Copiar alerta</button></article>`;
+  }
+  h+=`</div>`;
+  // calendario
+  h+=`<div class="sec"><h2>Calendario de la ficha</h2><div class="legend"><span><i style="background:var(--navy)"></i>Clase correcta</span><span><i style="background:var(--red)"></i>Clase en día sin clase</span><span><i style="background:var(--offbg)"></i>Festivo, Semana Santa o vacaciones</span><span><i style="outline:3px solid var(--finc);outline-offset:-3px"></i>Fecha fin lectiva</span></div><div class="cal">`;
+  if(ses.length){
+    const byK={};for(const s of ses)(byK[s.k]=byK[s.k]||[]).push(s);
+    const a=fromKey(ses[0].k),zk=[ult,fin].filter(Boolean).sort().pop(),z=fromKey(zk);
+    for(let y=a.getUTCFullYear(),m=a.getUTCMonth();y<z.getUTCFullYear()||(y===z.getUTCFullYear()&&m<=z.getUTCMonth());m===11?(y++,m=0):m++){
+      const first=mk(y,m+1,1),pad=(first.getUTCDay()+6)%7,n=new Date(Date.UTC(y,m+1,0)).getUTCDate();
+      let cells=['L','M','M','J','V','S','D'].map(d=>`<i>${d}</i>`).join('')+'<span></span>'.repeat(pad);
+      for(let d=1;d<=n;d++){const k=key(mk(y,m+1,d)),S=byK[k],F=festivos(y);
+        const off=F.map[k]||F.santa[k]||enVac(k)||enPer(k);
+        const c=[S?(S.some(s=>s.why.length)?'bad':'cls'):(off?'off':''),k===fin?'fin':''].join(' ').trim();
+        const tip=[larga(k),F.map[k]?'Festivo: '+F.map[k]:'',S?S.map(s=>`Fila ${s.fila}${s.why.length?' — '+s.why.join(', '):''}`).join(' | '):''].filter(Boolean).join(' · ');
+        cells+=`<span class="${c}" title="${esc(tip)}">${d}</span>`}
+      h+=`<div class="mon"><h3>${MESES[m]} ${y}</h3><div class="grid">${cells}</div></div>`;
+    }
+  }
+  h+=`</div></div>`;
+  // tabla
+  h+=`<div class="sec"><div class="row"><h2 style="margin:0">Todas las clases</h2><label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="soloMal"> Solo las que tienen problema</label></div><table class="stack" id="tabla"><thead><tr><th>Fecha</th><th>Fila</th><th>Fase</th><th>Competencia</th><th>Instructor</th><th>Estado</th></tr></thead><tbody>${ses.map(s=>`<tr data-mal="${s.why.length?1:0}"><td class="d">${esc(corta(s.k))}${s.inf?' *':''}</td><td>${s.fila}</td><td>${esc(s.fase)}</td><td>${esc(s.comp.slice(0,90))}</td><td>${esc((s.inst||'—').slice(0,70))}</td><td>${s.why.length?`<span class="tag no">${esc(s.why.join(', '))}</span>`:'<span class="tag ok">Correcta</span>'}</td></tr>`).join('')}</tbody></table>${inf.length?'<p class="small mut">* año asumido</p>':''}</div>`;
+  $('#out').innerHTML=h;
+  reporte=`REPORTE DE VALIDACIÓN - ${plan.meta.prog}${fi?' - Ficha '+fi.ficha:''}\n${finTxt}\nClases programadas: ${ses.length} · En días sin clase: ${malas.length}\n\n`+(textos.join('\n\n')||'Ningún instructor tiene clases en días sin clase.');
+  $('#copyAll').onclick=e=>copiar(reporte,e.target);
+  document.querySelectorAll('[data-copy]').forEach(b=>b.onclick=()=>copiar(textos[+b.dataset.copy],b));
+  $('#soloMal').onchange=e=>document.querySelectorAll('#tabla tbody tr').forEach(r=>r.hidden=e.target.checked&&r.dataset.mal==='0');
+}
+function copiar(t,b){const o=b.textContent;navigator.clipboard.writeText(t).then(()=>{b.textContent='Copiado'},()=>{b.textContent='No se pudo copiar'}).finally(()=>setTimeout(()=>b.textContent=o,1600))}
+function drawHol(){
+  const ys=new Set();if(plan)for(const f of plan.filas)for(const d of f.dates)ys.add(+d.k.slice(0,4));if(!ys.size){const y=new Date().getFullYear();ys.add(y);ys.add(y+1)}
+  $('#holList').innerHTML=[...ys].sort().map(y=>{const F=festivos(y),S=Object.keys(F.santa).sort();const fu=estadoF[y]==='api'?'API Nager.Date':estadoF[y]==='cargando'?'consultando API…':'cálculo de la página';return `<p><b>${y}</b> (${fu}) · Semana Santa sin clase: ${esc(corta(S[0]))} – ${esc(corta(S[S.length-1]))}<br>${F.list.map(([k,n])=>`${esc(corta(k))} ${esc(n)}`).join(' · ')}</p>`}).join('');
+}
+
+/* ---------- carga de archivos ---------- */
+function cargar(file,cual){
+  const nm=cual==='A'?'#nameA':'#nameB',dz=cual==='A'?'#dropA':'#dropB';
+  $(nm).textContent='Leyendo '+file.name+'…';
+  const fr=new FileReader();
+  fr.onload=()=>{try{
+    if(typeof XLSX==='undefined')throw new Error('No cargó el lector de Excel; revisa tu conexión y recarga.');
+    const wb=XLSX.read(new Uint8Array(fr.result),{type:'array'});
+    if(cual==='A'){fichas=leerAmbientes(wb);if(!fichas.length)throw new Error('No encontré fichas con FECHA FIN LECTIVA.');$(nm).textContent=`${file.name} · ${fichas.length} fichas`}
+    else{plan=leerPlan(wb);const n=plan.filas.reduce((a,f)=>a+f.dates.length,0);$(nm).textContent=`${file.name} · ${plan.filas.length} filas, ${n} fechas`}
+    $(dz).classList.add('ok');drawFichas();run();
+  }catch(err){$(dz).classList.remove('ok');$(nm).textContent='Error: '+err.message;if(cual==='A')fichas=null;else plan=null;drawFichas()}};
+  fr.readAsArrayBuffer(file);
+}
+for(const c of['B']){
+  const inp=$('#file'+c),dz=$('#drop'+c);
+  inp.addEventListener('change',()=>inp.files[0]&&cargar(inp.files[0],c));
+  dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('over')});
+  dz.addEventListener('dragleave',()=>dz.classList.remove('over'));
+  dz.addEventListener('drop',e=>{e.preventDefault();dz.classList.remove('over');const f=e.dataTransfer.files[0];if(f)cargar(f,c)});
+}
+{const y=new Date().getFullYear();cargarFestivosAPI([y,y+1])}
+
+/* ---------- archivo de ambientes por defecto ---------- */
+const RUTAS=['config/ambientes.xls','config/ambientes.xlsx'];
+let amb={src:''};
+const toB64=buf=>{let s='';const u=new Uint8Array(buf);for(let i=0;i<u.length;i+=32768)s+=String.fromCharCode.apply(null,u.subarray(i,i+32768));return btoa(s)};
+const fromB64=b=>{const s=atob(b),u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u.buffer};
+const hoyTxt=()=>new Date().toLocaleDateString('es-CO');
+function usarAmb(buf,name,src,date){
+  try{
+    if(!buf)throw new Error('');
+    if(typeof XLSX==='undefined')throw new Error('No cargó el lector de Excel; revisa tu conexión y recarga.');
+    const L=leerAmbientes(XLSX.read(new Uint8Array(buf),{type:'array'}));
+    if(!L.length)throw new Error(`«${name}» no tiene fichas con FECHA FIN LECTIVA.`);
+    fichas=L;amb={src,name,date};
+  }catch(err){fichas=null;amb={src:'',err:err.message}}
+  drawAmb();drawFichas();run();return !!fichas;
+}
+async function initAmb(){
+  try{const o=JSON.parse(localStorage.getItem('valPlanAmb')||'null');if(o&&o.b64&&usarAmb(fromB64(o.b64),o.name,'nav',o.date))return}catch(e){}
+  for(const r of RUTAS){try{const res=await fetch(r,{cache:'no-cache'});if(res.ok){const lm=res.headers.get('Last-Modified');if(usarAmb(await res.arrayBuffer(),r.split('/').pop(),'repo',lm?new Date(lm).toLocaleDateString('es-CO'):''))return}}catch(e){}}
+  usarAmb(null);
+}
+function subirAmb(file){
+  const fr=new FileReader();
+  fr.onload=()=>{const date=hoyTxt();
+    if(!usarAmb(fr.result,file.name,'nav',date))return;
+    try{localStorage.setItem('valPlanAmb',JSON.stringify({name:file.name,date,b64:toB64(fr.result)}))}catch(e){amb.temp=true;drawAmb()}};
+  fr.readAsArrayBuffer(file);
+}
+function drawAmb(){
+  const ok=!!fichas,origen=amb.src==='repo'?'Archivo por defecto del servidor':'Archivo por defecto guardado en este navegador';
+  const subir=t=>`<label class="btn">${t}<input type="file" class="ambFile" accept=".xls,.xlsx"></label>`;
+  const okSvg=`<svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true"><rect x="6" y="4" width="28" height="36" rx="3" fill="var(--navy)"/><rect x="11" y="12" width="18" height="3" fill="#fff"/><rect x="11" y="19" width="18" height="3" fill="#fff" opacity=".7"/><rect x="11" y="26" width="12" height="3" fill="#fff" opacity=".7"/><circle cx="33" cy="33" r="8" fill="${ok?'var(--green)':'var(--red)'}"/>${ok?'<path d="M29 33l3 3 5-6" stroke="#fff" stroke-width="2.4" fill="none"/>':'<path d="M33 29v5M33 37v.5" stroke="#fff" stroke-width="2.6"/>'}</svg>`;
+  const box=$('#ambBox');box.className='ambcard '+(ok?'ok':'no');
+  box.innerHTML=ok?`${okSvg}<div><b>${esc(amb.name)} · ${fichas.length} fichas</b><span class="mut">${origen}${amb.date?' · '+esc(amb.date):''}. Se cambia en Configuración.</span></div>`
+    :`${okSvg}<div><b>Falta el archivo de ambientes</b><span>${esc(amb.err||'Pide el archivo a la coordinación y súbelo aquí una sola vez: queda guardado en este navegador y no se envía a internet.')}</span><div class="ambActs">${subir('Subir archivo de ambientes')}</div></div>`;
+  $('#cfgAmb').innerHTML=`<p style="margin:0 0 8px">${ok?`Se compara siempre contra <b>${esc(amb.name)}</b> (${fichas.length} fichas). ${origen}${amb.date?', '+esc(amb.date):''}.`:'Todavía no hay archivo de ambientes por defecto.'}${amb.temp?' <span class="why">Este navegador no dejó guardarlo: se usará solo mientras la página esté abierta.</span>':''}</p>
+    <div class="ambActs">${subir(ok?'Subir otro archivo por defecto':'Subir archivo por defecto')}${amb.src==='nav'?'<button type="button" id="ambReset">Volver al archivo por defecto</button>':''}</div>
+    <p class="small mut" style="margin:10px 0 0">${amb.src==='repo'?'Es el archivo por defecto para todos. Para cambiarlo, reemplaza config/ambientes.xls en el repositorio privado; el servidor se actualiza solo en unos minutos.':'El archivo queda guardado solo en este navegador; no se envía a internet ni lo ven otras personas. Cuando la coordinación comparta uno nuevo, súbelo aquí y reemplaza al anterior.'}</p>`;
+}
+document.addEventListener('change',e=>{if(e.target.classList.contains('ambFile')&&e.target.files[0])subirAmb(e.target.files[0])});
+document.addEventListener('click',e=>{if(e.target.id==='ambReset'){try{localStorage.removeItem('valPlanAmb')}catch(x){}initAmb()}});
+initAmb();
+$('#verRes').addEventListener('click',()=>{const o=$('#out');o.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});if(!elegida)$('#ficha').focus()});
+}
+</script>
+</body>
+</html>

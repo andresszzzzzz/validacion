@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+!.env.example
+# Información interna del centro: el Excel de ambientes no va al repositorio
+*.xls
+*.xlsx
+*.xlsm
+*.csv
