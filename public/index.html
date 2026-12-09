@@ -1246,6 +1246,25 @@
         const d = s.replace(/\b(19|20)\d{2}\b/, "").match(/\b\d{1,2}\b/);
         return mes && y && d && mk(+y[0], MESMAP[mes], +d[0]) ? key(mk(+y[0], MESMAP[mes], +d[0])) : null;
       }
+      /* meses: nombre completo, abreviaturas y errores de digitación de una letra */
+      const MES_ABR = {
+        ENE: 1, FEB: 2, MAR: 3, ABR: 4, MAY: 5, JUN: 6, JUL: 7, AGO: 8,
+        SEP: 9, SEPT: 9, SET: 9, SETT: 9, OCT: 10, NOV: 11, DIC: 12,
+      };
+      const lev1 = (a, b) => {
+        if (Math.abs(a.length - b.length) > 1) return false;
+        let i = 0;
+        while (i < a.length && i < b.length && a[i] === b[i]) i++;
+        if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
+        return a.length > b.length ? a.slice(i + 1) === b.slice(i) : b.slice(i + 1) === a.slice(i);
+      };
+      const mesDe = (tok) => {
+        if (MESMAP[tok]) return MESMAP[tok];
+        if (MES_ABR[tok]) return MES_ABR[tok];
+        if (tok.length >= 6)
+          for (const [n, m] of Object.entries(MESMAP)) if (n.length >= 6 && lev1(tok, n)) return m;
+        return 0;
+      };
       function parseCelda(v) {
         const res = { fechas: [], err: [], omit: false };
         if (v == null || clean(v) === "") return res;
@@ -1254,67 +1273,66 @@
           res.fechas.push({ y: t0.getUTCFullYear(), m: t0.getUTCMonth() + 1, d: t0.getUTCDate() });
           return res;
         }
-        const t = norm(v);
+        let t = norm(v);
         if (/A ?PARTIR/.test(t)) {
           res.omit = true;
           return res;
         }
-        if (
-          /(ENERO|FEBRERO|MARZO|ABRIL|MAYO|JUNIO|JULIO|AGOSTO|SEPTIEMBRE|SETIEMBRE|OCTUBRE|NOVIEMBRE|DICIEMBRE)\s*:/.test(
-            t,
-          )
-        ) {
-          // formato "2027 enero: 20,27 febrero: 3,10" (año, mes con dos puntos y sus días)
-          let y = null,
-            mo = null;
-          for (const tk of t.match(/\d+|[A-Z]+/g) || []) {
-            if (/^\d+$/.test(tk)) {
-              if (tk.length === 4) {
-                y = +tk;
-                mo = null;
-              } else if (mo && +tk >= 1 && +tk <= 31)
-                res.fechas.push(y ? { y, m: mo, d: +tk } : { m: mo, d: +tk, inf: true });
-              else res.err.push(`número raro: ${tk}`);
-            } else if (MESMAP[tk]) mo = MESMAP[tk];
-          }
-          if (!res.fechas.length && !res.err.length) res.err.push("no se encontró ninguna fecha");
-          return res;
-        }
-        let pend = [],
-          sinAnio = [],
-          mesSuelto = null;
+        // fechas numéricas dentro del texto: 19/10/2026, 19-10-26, 2026-10-19
+        const num = (y, m, d, raw) => {
+          if (y < 100) y += 2000;
+          const x = mk(y, m, d);
+          if (x) res.fechas.push({ y, m, d });
+          else res.err.push(`fecha imposible: ${raw}`);
+          return " ";
+        };
+        t = t.replace(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g, (r, y, m, d) => num(+y, +m, +d, r));
+        t = t.replace(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})\b/g, (r, d, m, y) => num(+y, +m, +d, r));
+        // rangos "del 5 al 9": no se sabe qué días de clase son, se pide escribirlos uno a uno
+        const rg = t.match(/\b\d{1,2}\s*(?:-|AL|HASTA)\s*\d{1,2}\b/);
+        if (rg) res.err.push(`rango de fechas «${rg[0].toLowerCase()}»: escribir cada día de clase`);
+        // Lee en cualquier orden: "19, 26 de octubre", "octubre 19, 26", "2027 enero: 20, 27", mezclas
+        let pend = [], // días leídos que aún no tienen mes
+          sinAnio = [], // fechas con mes pero sin año
+          mesSuelto = null, // mes visto antes de sus días ("mes días")
+          yAhead = null; // año escrito antes de las fechas ("2027 enero ...")
+        const poner = (m) => {
+          for (const d of pend) (yAhead ? res.fechas : sinAnio).push(yAhead ? { y: yAhead, m, d } : { m, d });
+          pend = [];
+        };
         for (const tok of t.match(/\d+|[A-Z]+/g) || []) {
           if (/^\d+$/.test(tok)) {
             if (tok.length === 4) {
-              if (pend.length && mesSuelto) {
-                for (const d of pend) sinAnio.push({ m: mesSuelto, d });
-                pend = [];
-              }
+              if (pend.length && mesSuelto) poner(mesSuelto);
               if (pend.length) {
                 res.err.push(`días sin mes: ${pend.join(", ")}`);
                 pend = [];
               }
-              for (const x of sinAnio) x.y = +tok;
-              res.fechas.push(...sinAnio);
-              sinAnio = [];
+              if (sinAnio.length) {
+                for (const x of sinAnio) x.y = +tok;
+                res.fechas.push(...sinAnio);
+                sinAnio = [];
+                yAhead = null;
+              } else yAhead = +tok;
               mesSuelto = null;
             } else {
               const n = +tok;
               if (n >= 1 && n <= 31) pend.push(n);
               else res.err.push(`número raro: ${tok}`);
             }
-          } else if (MESMAP[tok]) {
-            if (pend.length) {
-              for (const d of pend) sinAnio.push({ m: MESMAP[tok], d });
-              pend = [];
+          } else {
+            const m = mesDe(tok);
+            if (!m) continue;
+            if (pend.length && mesSuelto) {
+              poner(mesSuelto); // "mes días mes2 días": los días pendientes son del mes anterior
+              mesSuelto = m;
+            } else if (pend.length) {
+              poner(m); // "días mes": los días pendientes son de este mes
               mesSuelto = null;
-            } else mesSuelto = MESMAP[tok];
+            } else mesSuelto = m;
           }
         }
-        if (pend.length && mesSuelto) {
-          for (const d of pend) sinAnio.push({ m: mesSuelto, d });
-          pend = [];
-        }
+        if (pend.length && mesSuelto) poner(mesSuelto);
         if (pend.length) res.err.push(`días sin mes: ${pend.join(", ")}`);
         for (const x of sinAnio) {
           x.inf = true;
@@ -1512,11 +1530,14 @@
           jornada = fi?.jor || "";
           drawCfg();
         }
+        // la etapa práctica va después de la fecha fin lectiva: no se compara con ella
+        const esPrac = (f) => /ETAPA PRACTICA/.test(norm(f.comp)) || /^9{9}\b/.test(f.comp);
         const ses = [];
         for (const f of plan.filas)
           for (const d of f.dates) {
             if (d.k < INICIO) continue;
-            ses.push({ ...f, k: d.k, inf: d.inf, why: motivos(d.k, fin) });
+            const prac = esPrac(f);
+            ses.push({ ...f, k: d.k, inf: d.inf, prac, why: motivos(d.k, prac ? null : fin) });
           }
         ses.sort((a, b) => a.k.localeCompare(b.k) || a.fila - b.fila);
         const malas = ses.filter((s) => s.why.length);
@@ -1526,7 +1547,9 @@
           if (!grupos.has(g)) grupos.set(g, []);
           grupos.get(g).push(s);
         }
-        const ult = ses.length ? ses[ses.length - 1].k : null;
+        const lect = ses.filter((s) => !s.prac);
+        const ult = lect.length ? lect[lect.length - 1].k : null;
+        const ultAll = ses.length ? ses[ses.length - 1].k : null;
         // fecha fin
         let finTxt,
           finOk = false;
@@ -1540,7 +1563,7 @@
           for (let t = addD(fromKey(ult), 1); key(t) <= fin; t = addD(t, 1)) if (!bloqueado(key(t))) n++;
           finTxt = `La programación termina el ${larga(ult)}, antes de la fecha fin lectiva (${larga(fin)}). Quedan ${n} día${n === 1 ? "" : "s"} de clase sin programar.`;
         } else {
-          const n = ses.filter((s) => s.k > fin).length;
+          const n = lect.filter((s) => s.k > fin).length;
           finTxt = `Hay ${n} clase${n === 1 ? "" : "s"} después de la fecha fin lectiva (${larga(fin)}). La última está el ${larga(ult)}.`;
         }
         if (fin && bloqueado(fin))
@@ -1606,7 +1629,7 @@
           const byK = {};
           for (const s of ses) (byK[s.k] = byK[s.k] || []).push(s);
           const a = fromKey(ses[0].k),
-            zk = [ult, fin].filter(Boolean).sort().pop(),
+            zk = [ultAll, fin].filter(Boolean).sort().pop(),
             z = fromKey(zk);
           for (
             let y = a.getUTCFullYear(), m = a.getUTCMonth();
