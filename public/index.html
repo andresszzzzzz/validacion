@@ -1286,11 +1286,18 @@
           else res.err.push(`fecha imposible: ${raw}`);
           return " ";
         };
-        t = t.replace(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g, (r, y, m, d) => num(+y, +m, +d, r));
-        t = t.replace(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})\b/g, (r, d, m, y) => num(+y, +m, +d, r));
+        // solo se toma como fecha numérica si día y mes son posibles; si no, son días de una lista
+        // mal puntuada (por ejemplo "24.25.26"). El año de 2 dígitos solo se acepta si no hay nombres de mes.
+        const hayMes = (t.match(/[A-Z]+/g) || []).some((w) => mesDe(w));
+        t = t.replace(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g, (r, y, m, d) =>
+          +m >= 1 && +m <= 12 && +d >= 1 && +d <= 31 ? num(+y, +m, +d, r) : r,
+        );
+        t = t.replace(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})\b/g, (r, d, m, y) =>
+          +m >= 1 && +m <= 12 && +d >= 1 && +d <= 31 && (y.length === 4 || !hayMes) ? num(+y, +m, +d, r) : r,
+        );
         // rangos "del 5 al 9": no se sabe qué días de clase son, se pide escribirlos uno a uno
         const rg = t.match(/\b\d{1,2}\s*(?:-|AL|HASTA)\s*\d{1,2}\b/);
-        if (rg) res.err.push(`rango de fechas «${rg[0].toLowerCase()}»: escribir cada día de clase`);
+        if (rg && !/\d\s*-\s*\d+\s*-\s*\d/.test(t)) res.err.push(`rango de fechas «${rg[0].toLowerCase()}»: escribir cada día de clase`);
         // Lee en cualquier orden: "19, 26 de octubre", "octubre 19, 26", "2027 enero: 20, 27", mezclas
         let pend = [], // días leídos que aún no tienen mes
           sinAnio = [], // fechas con mes pero sin año
