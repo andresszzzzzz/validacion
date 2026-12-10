@@ -1355,35 +1355,36 @@
       }
 
       function leerPlan(wb) {
-        // busca la hoja de planeación por su contenido (no por el nombre): primero las que se llaman
-        // "planeación", luego el resto, y se queda con la primera que tenga los encabezados
+        // La planeación puede venir repartida en varias hojas (por ejemplo ANÁLISIS / EJECUCIÓN / EVALUACIÓN).
+        // Se leen todas las hojas que tengan los encabezados de planeación y se juntan sus filas.
         const esPlan = (r) =>
           r &&
           r.some((c) => norm(c) === "COMPETENCIA") &&
           r.some((c) => /RESULTADOS|SABERES|OBSERVACIONES|^FECHA/.test(norm(c)));
-        const orden = [
-          ...wb.SheetNames.filter((n) => norm(n).includes("PLANEACION")),
-          ...wb.SheetNames.filter((n) => !norm(n).includes("PLANEACION")),
-        ];
-        let name = null,
-          rows = null,
-          off = 0,
-          h = -1;
-        for (const n of orden) {
+        const hallazgos = [];
+        for (const n of wb.SheetNames) {
           const L = rowsOf(wb.Sheets[n]);
           const i = L.rows.findIndex(esPlan);
-          if (i >= 0) {
-            name = n;
-            rows = L.rows;
-            off = L.off;
-            h = i;
-            break;
-          }
+          if (i >= 0) hallazgos.push({ n, rows: L.rows, off: L.off, h: i });
         }
-        if (h < 0)
+        if (!hallazgos.length)
           throw new Error(
             "No encontré la fila de encabezados (COMPETENCIA / RESULTADOS DE APRENDIZAJE) en ninguna hoja del archivo.",
           );
+        const partes = hallazgos.map((x) => leerHoja(x.n, x.rows, x.off, x.h));
+        const multi = partes.length > 1;
+        const filas = [];
+        for (const pt of partes)
+          for (const f of pt.filas) {
+            f.hoja = pt.hoja;
+            f.filaTxt = multi ? `${f.fila} (hoja ${pt.hoja.trim().toLowerCase()})` : String(f.fila);
+            filas.push(f);
+          }
+        const meta = (partes.find((pt) => pt.meta.prog) || partes[0]).meta;
+        return { hoja: partes.map((pt) => pt.hoja.trim()).join(" + "), meta, filas };
+      }
+
+      function leerHoja(name, rows, off, h) {
         const H = rows[h],
           H2 = rows[h + 1] || [];
         // columna de fechas: entre las candidatas (FECHA..., OBSERVACIONES) se elige la que más
@@ -1630,7 +1631,7 @@
             const prac = esPrac(f);
             ses.push({ ...f, k: d.k, inf: d.inf, prac, why: motivos(d.k, prac ? null : fin) });
           }
-        ses.sort((a, b) => a.k.localeCompare(b.k) || a.fila - b.fila);
+        ses.sort((a, b) => a.k.localeCompare(b.k) || String(a.hoja).localeCompare(String(b.hoja)) || a.fila - b.fila);
         const malas = ses.filter((s) => s.why.length);
         const grupos = new Map();
         for (const s of malas) {
@@ -1693,13 +1694,13 @@
         if (fi && !fi.jor)
           h += `<div class="warn">La ficha ${esc(fi.ficha)} no trae jornada en el archivo de ambientes; se validó de lunes a viernes.</div>`;
         for (const f of errs)
-          h += `<div class="warn">Fila ${f.fila}: no pude leer bien «${esc(f.raw)}» (${esc(f.p.err.join("; "))}).</div>`;
+          h += `<div class="warn">Fila ${f.filaTxt}: no pude leer bien «${esc(f.raw)}» (${esc(f.p.err.join("; "))}).</div>`;
         if (inf.length)
-          h += `<div class="warn">Fila${inf.length > 1 ? "s" : ""} ${inf.map((f) => f.fila).join(", ")}: las fechas no traen año; se asumió el año más probable según la fecha de elaboración.</div>`;
+          h += `<div class="warn">Fila${inf.length > 1 ? "s" : ""} ${inf.map((f) => f.filaTxt).join(", ")}: las fechas no traen año; se asumió el año más probable según la fecha de elaboración.</div>`;
         for (const f of swp)
-          h += `<div class="warn">Fila ${f.fila}: la celda está en formato de fecha y dice ${esc(dmy(f.swap.de))}; por las filas vecinas parece ser ${esc(dmy(f.swap.a))} (día y mes invertidos). Se validó como ${esc(dmy(f.swap.a))}.</div>`;
+          h += `<div class="warn">Fila ${f.filaTxt}: la celda está en formato de fecha y dice ${esc(dmy(f.swap.de))}; por las filas vecinas parece ser ${esc(dmy(f.swap.a))} (día y mes invertidos). Se validó como ${esc(dmy(f.swap.a))}.</div>`;
         if (omit.length)
-          h += `<div class="warn">Fila${omit.length > 1 ? "s" : ""} ${omit.map((f) => f.fila).join(", ")}: «${esc(omit[0].raw)}» no es una lista de días; no se valida.</div>`;
+          h += `<div class="warn">Fila${omit.length > 1 ? "s" : ""} ${omit.map((f) => f.filaTxt).join(", ")}: «${esc(omit[0].raw)}» no es una lista de días; no se valida.</div>`;
         if (!ses.length)
           h += `<div class="warn"><b>Sin planeación 2027:</b> no se encontraron clases desde el ${esc(larga(INICIO))}. «Copiar reporte completo» genera el correo de novedad por planeación no registrada.</div>`;
         // alertas por instructor
@@ -1711,11 +1712,11 @@
           const perf = [...new Set(L.map((s) => s.inst || "Sin instructor asignado en la planeación"))].join(" / ");
           const txt =
             `* ${g}: Ajustar la programación de ${L.length} clase${L.length === 1 ? "" : "s"} en día${L.length === 1 ? "" : "s"} sin clase: ` +
-            L.map((s) => `${corta(s.k)} (fila ${s.fila}, ${s.why.join(", ")})`).join("; ") +
+            L.map((s) => `${corta(s.k)} (fila ${s.filaTxt}, ${s.why.join(", ")})`).join("; ") +
             ".";
           textos.push(txt);
           const gc = g.length > 120 ? g.slice(0, 117).replace(/\s+\S*$/, "") + "…" : g;
-          h += `<article class="inst"><header><h3 title="${esc(g)}">${esc(gc)}</h3><span class="n">${L.length} clase${L.length === 1 ? "" : "s"}</span></header><p class="small mut" style="margin:6px 0 0">Instructor: ${esc(perf.length > 160 ? perf.slice(0, 157) + "…" : perf)}</p><ul>${L.map((s) => `<li><b>${esc(corta(s.k))}</b> · fila ${s.fila} · <span class="why">${esc(s.why.join(", "))}</span></li>`).join("")}</ul><button type="button" data-copy="${gi++}" style="margin-top:10px">Copiar alerta</button></article>`;
+          h += `<article class="inst"><header><h3 title="${esc(g)}">${esc(gc)}</h3><span class="n">${L.length} clase${L.length === 1 ? "" : "s"}</span></header><p class="small mut" style="margin:6px 0 0">Instructor: ${esc(perf.length > 160 ? perf.slice(0, 157) + "…" : perf)}</p><ul>${L.map((s) => `<li><b>${esc(corta(s.k))}</b> · fila ${s.filaTxt} · <span class="why">${esc(s.why.join(", "))}</span></li>`).join("")}</ul><button type="button" data-copy="${gi++}" style="margin-top:10px">Copiar alerta</button></article>`;
         }
         h += `</div>`;
         // calendario
@@ -1747,7 +1748,7 @@
               const tip = [
                 larga(k),
                 F.map[k] ? "Festivo: " + F.map[k] : "",
-                S ? S.map((s) => `Fila ${s.fila}${s.why.length ? " — " + s.why.join(", ") : ""}`).join(" | ") : "",
+                S ? S.map((s) => `Fila ${s.filaTxt}${s.why.length ? " — " + s.why.join(", ") : ""}`).join(" | ") : "",
               ]
                 .filter(Boolean)
                 .join(" · ");
@@ -1758,26 +1759,26 @@
         }
         h += `</div></div>`;
         // tabla
-        h += `<div class="sec"><div class="row"><h2 style="margin:0">Todas las clases</h2><label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="soloMal"> Solo las que tienen problema</label></div><table class="stack" id="tabla"><thead><tr><th>Fecha</th><th>Fila</th><th>Fase</th><th>Competencia</th><th>Instructor</th><th>Estado</th></tr></thead><tbody>${ses.map((s) => `<tr data-mal="${s.why.length ? 1 : 0}"><td class="d">${esc(corta(s.k))}${s.inf ? " *" : ""}</td><td>${s.fila}</td><td>${esc(s.fase)}</td><td>${esc(s.comp.slice(0, 90))}</td><td>${esc((s.inst || "—").slice(0, 70))}</td><td>${s.why.length ? `<span class="tag no">${esc(s.why.join(", "))}</span>` : '<span class="tag ok">Correcta</span>'}</td></tr>`).join("")}</tbody></table>${inf.length ? '<p class="small mut">* año asumido</p>' : ""}</div>`;
+        h += `<div class="sec"><div class="row"><h2 style="margin:0">Todas las clases</h2><label style="display:flex;gap:8px;align-items:center;min-height:44px"><input type="checkbox" id="soloMal"> Solo las que tienen problema</label></div><table class="stack" id="tabla"><thead><tr><th>Fecha</th><th>Fila</th><th>Fase</th><th>Competencia</th><th>Instructor</th><th>Estado</th></tr></thead><tbody>${ses.map((s) => `<tr data-mal="${s.why.length ? 1 : 0}"><td class="d">${esc(corta(s.k))}${s.inf ? " *" : ""}</td><td>${s.filaTxt}</td><td>${esc(s.fase)}</td><td>${esc(s.comp.slice(0, 90))}</td><td>${esc((s.inst || "—").slice(0, 70))}</td><td>${s.why.length ? `<span class="tag no">${esc(s.why.join(", "))}</span>` : '<span class="tag ok">Correcta</span>'}</td></tr>`).join("")}</tbody></table>${inf.length ? '<p class="small mut">* año asumido</p>' : ""}</div>`;
         $("#out").innerHTML = h;
         const obs = [...textos];
         if (fin && ult && !finOk) obs.push(`* Fecha fin de la etapa lectiva: ${finTxt}`);
         // otros problemas de la planeación (celdas ilegibles, sin año, no válidas)
         for (const f of errs)
           obs.push(
-            `* ${f.comp || "Sin competencia"}: Fila ${f.fila}, no es posible leer la fecha «${f.raw.length > 140 ? f.raw.slice(0, 137) + "…" : f.raw}» (${f.p.err.join("; ")}). Corregir el formato de la fecha.`,
+            `* ${f.comp || "Sin competencia"}: Fila ${f.filaTxt}, no es posible leer la fecha «${f.raw.length > 140 ? f.raw.slice(0, 137) + "…" : f.raw}» (${f.p.err.join("; ")}). Corregir el formato de la fecha.`,
           );
         if (inf.length)
           obs.push(
-            `* Fila${inf.length > 1 ? "s" : ""} ${inf.map((f) => f.fila).join(", ")}: las fechas no indican el año. Escribir el año completo en cada fecha.`,
+            `* Fila${inf.length > 1 ? "s" : ""} ${inf.map((f) => f.filaTxt).join(", ")}: las fechas no indican el año. Escribir el año completo en cada fecha.`,
           );
         for (const f of swp)
           obs.push(
-            `* ${f.comp || "Sin competencia"}: Fila ${f.fila}, la celda está en formato de fecha y dice ${dmy(f.swap.de)}, pero por las filas vecinas parece ser ${dmy(f.swap.a)}. Revisar que no estén invertidos el día y el mes (escribir la fecha como texto).`,
+            `* ${f.comp || "Sin competencia"}: Fila ${f.filaTxt}, la celda está en formato de fecha y dice ${dmy(f.swap.de)}, pero por las filas vecinas parece ser ${dmy(f.swap.a)}. Revisar que no estén invertidos el día y el mes (escribir la fecha como texto).`,
           );
         if (omit.length)
           obs.push(
-            `* Fila${omit.length > 1 ? "s" : ""} ${omit.map((f) => f.fila).join(", ")}: «${omit[0].raw}» no es una lista de fechas y no se puede validar. Registrar las fechas de clase.`,
+            `* Fila${omit.length > 1 ? "s" : ""} ${omit.map((f) => f.filaTxt).join(", ")}: «${omit[0].raw}» no es una lista de fechas y no se puede validar. Registrar las fechas de clase.`,
           );
         const progN = plan.meta.prog || fi.prog;
         const sin2027 = !ses.length;
