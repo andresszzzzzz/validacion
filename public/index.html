@@ -638,6 +638,18 @@
               </summary>
               <div id="holList" class="small mut"></div>
             </details>
+            <h3 style="margin: 22px 0 4px">Probar cómo se lee una fecha</h3>
+            <p class="small mut" style="margin: 0 0 10px">
+              Escribe una fecha tal como aparece en la planeación y mira cómo la interpreta el programa: tipo,
+              componentes,
+              fecha normalizada, confianza y avisos.
+            </p>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap">
+              <input id="probeIn" style="flex: 1 1 280px" autocomplete="off" aria-label="Fecha a probar"
+                placeholder="Ej.: 15, 16 de marzo de 2026 · 2026-03-15 · 5 al 9 de abril 2027" />
+              <button type="button" id="probeBtn">Interpretar</button>
+            </div>
+            <div id="probeOut" class="scroll" style="margin-top: 12px"></div>
           </div>
         </details>
       </div>
@@ -1246,7 +1258,18 @@
         const d = s.replace(/\b(19|20)\d{2}\b/, "").match(/\b\d{1,2}\b/);
         return mes && y && d && mk(+y[0], MESMAP[mes], +d[0]) ? key(mk(+y[0], MESMAP[mes], +d[0])) : null;
       }
-      /* meses: nombre completo, abreviaturas y errores de digitación de una letra */
+      /* ======================================================================================
+         MOTOR DE INTERPRETACIÓN DE FECHAS
+         Flujo:  normalizar → reglas de texto (formatos numéricos) → tokens → intérprete por
+                 contexto (listas, rangos, años compartidos) → validación → resultado.
+         Cómo ampliarlo sin tocar lo existente:
+           · formato nuevo escrito con números   → agregar una regla a REGLAS_TEXTO.
+           · palabra o rótulo que se debe ignorar → agregar a ROTULOS.
+           · mes o abreviatura nueva             → agregar a MES_ABR.
+           · convención (día/mes, guion)         → cambiar FECHA_OPC o pasar opciones.
+         Cada resultado lleva: tipo, fragmento, componentes, fecha normalizada AAAA-MM-DD,
+         inicio/fin si es rango, confianza (alta/media/baja), advertencias y la regla usada.
+         ====================================================================================== */
       const MES_ABR = {
         ENE: 1, FEB: 2, MAR: 3, ABR: 4, MAY: 5, JUN: 6, JUL: 7, AGO: 8,
         SEP: 9, SEPT: 9, SET: 9, SETT: 9, OCT: 10, NOV: 11, DIC: 12,
@@ -1265,99 +1288,501 @@
           for (const [n, m] of Object.entries(MESMAP)) if (n.length >= 6 && lev1(tok, n)) return m;
         return 0;
       };
-      function parseCelda(v) {
-        const res = { fechas: [], err: [], omit: false };
-        if (v == null || clean(v) === "") return res;
-        const t0 = toDate(v);
-        if (t0) {
-          res.fechas.push({ y: t0.getUTCFullYear(), m: t0.getUTCMonth() + 1, d: t0.getUTCDate() });
-          return res;
+      const FECHA_OPC = {
+        dmy: true, // convención local: 03/04/2026 = 3 de abril (si fuera mes/día, poner false)
+        anioMin: 1990,
+        anioMax: 2100,
+        guion: null, // "lista" | "rango" | null (deducir: ver regla de guiones)
+      };
+      // rótulos con número que no son fechas: "Guía 29", "GUIA No. 33", "Actividad 3"...
+      const ROTULOS =
+        /\b(?:GUIAS?|ACTIVIDAD(?:ES)?|SESION(?:ES)?|TALLER(?:ES)?|SEMANA|UNIDAD|MODULO|TEMA|EVIDENCIA|RAP|RAE)\s*(?:NO\b\.?|NRO\.?|NUM\.?|N[°º]|#)?\s*\d+\b/g;
+      const pad2 = (n) => String(n).padStart(2, "0");
+      const fmtF = (y, m, d) => (y ? `${y}-${pad2(m)}-${pad2(d)}` : null);
+
+      /* ---- reglas de texto: reconocen fechas escritas solo con números y las dejan marcadas (@n@) ---- */
+      const REGLAS_TEXTO = [
+        {
+          id: "R_AAAA-MM-DD", // 2026-03-15 · 2026/03/15 · 2026.03.15
+          aplica(t, ctx) {
+            return t.replace(/\b(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})\b/g, (r, y, m, d) =>
+              +m >= 1 && +m <= 12 && +d >= 1 && +d <= 31
+                ? ctx.marca(r, { y: +y, m: +m, d: +d, regla: this.id, conf: "alta", avisos: [] })
+                : r,
+            );
+          },
+        },
+        {
+          id: "R_DD/MM/AAAA", // 15/03/2026 · 15-03-2026 · 15.03.2026 · 03/15/2026 · años de 2 cifras
+          aplica(t, ctx) {
+            return t.replace(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})\b/g, (r, a, b, y) => {
+              if (y.length === 2 && ctx.hayMes) return r; // "05-19-26 OCTUBRE" es una lista de días
+              const x = ctx.resolverDM(+a, +b);
+              if (!x) return r; // "24.25.26": no es fecha, son días
+              const avisos = [...x.avisos];
+              let conf = x.conf;
+              if (y.length === 2) {
+                conf = "media";
+                avisos.push(`año de dos cifras: se asumió 20${y}`);
+              }
+              return ctx.marca(r, { y: y.length === 2 ? 2000 + +y : +y, m: x.m, d: x.d, regla: x.regla, conf, avisos });
+            });
+          },
+        },
+        {
+          id: "R_DD/MM", // 15/03 (sin año; solo con barra y si no hay nombres de mes en la celda)
+          aplica(t, ctx) {
+            if (ctx.hayMes) return t;
+            return t.replace(/(^|[^\d\/.\-])(\d{1,2})\/(\d{1,2})(?![\d\/])/g, (r, pre, a, b) => {
+              const x = ctx.resolverDM(+a, +b);
+              if (!x) return r;
+              return pre + ctx.marca(r.slice(pre.length), { m: x.m, d: x.d, inf: true, regla: this.id, conf: "media", avisos: [...x.avisos, "sin año: se asume el más probable"] });
+            });
+          },
+        },
+      ];
+
+      /* ---- intérprete principal ---- */
+      function interpretarCelda(texto, opc) {
+        const o = { ...FECHA_OPC, ...(opc || {}) };
+        const R = { original: String(texto ?? ""), t0: "", items: [], err: [], amb: [], omit: false };
+        const t0 = norm(texto).replace(/[–—]/g, "-");
+        R.t0 = t0;
+        if (!t0) return R;
+        if (/A ?PARTIR/.test(t0)) {
+          R.omit = true;
+          return R;
         }
-        let t = norm(v);
-        if (/A ?PARTIR/.test(t)) {
-          res.omit = true;
-          return res;
-        }
-        // rótulos con número que no son fechas: "Guía 29", "GUIA No. 33", "Actividad 3", "Sesión 4"...
-        t = t.replace(
-          /\b(?:GUIAS?|ACTIVIDAD(?:ES)?|SESION(?:ES)?|TALLER(?:ES)?|SEMANA|UNIDAD|MODULO|TEMA|EVIDENCIA|RAP|RAE)\s*(?:NO\b\.?|NRO\.?|NUM\.?|N[°º]|#)?\s*\d+\b/g,
-          " ",
-        );
-        // fechas numéricas dentro del texto: 19/10/2026, 19-10-26, 2026-10-19
-        const num = (y, m, d, raw) => {
-          if (y < 100) y += 2000;
-          const x = mk(y, m, d);
-          if (x) res.fechas.push({ y, m, d });
-          else res.err.push(`fecha imposible: ${raw}`);
-          return " ";
+        const hayMes = (t0.match(/[A-Z]+/g) || []).some((w) => mesDe(w));
+        const fn = [];
+        const ctx = {
+          hayMes,
+          marca(r, f) {
+            f.len = r.length;
+            fn.push(f);
+            const ph = `@${fn.length - 1}@`;
+            return ph + " ".repeat(Math.max(0, r.length - ph.length)); // conserva las posiciones del texto
+          },
+          // a/b = primer y segundo número: decide día/mes o mes/día y avisa si es ambiguo
+          resolverDM(a, b) {
+            const dmy = b >= 1 && b <= 12 && a >= 1 && a <= 31,
+              mdy = a >= 1 && a <= 12 && b >= 1 && b <= 31;
+            if (!dmy && !mdy) return null;
+            if (dmy && !mdy) return { d: a, m: b, regla: "R_DD/MM/AAAA", conf: "alta", avisos: [] };
+            if (mdy && !dmy)
+              return { d: b, m: a, regla: "R_MM/DD/AAAA", conf: "alta", avisos: ["el segundo número es mayor que 12: se leyó como mes/día"] };
+            if (a === b) return { d: a, m: b, regla: "R_DD/MM/AAAA", conf: "alta", avisos: [] };
+            return o.dmy
+              ? { d: a, m: b, regla: "R_DD/MM/AAAA", conf: "media", avisos: ["ambigua (día/mes o mes/día): se aplicó día/mes por convención"] }
+              : { d: b, m: a, regla: "R_MM/DD/AAAA", conf: "media", avisos: ["ambigua (día/mes o mes/día): se aplicó mes/día por convención"] };
+          },
         };
-        // solo se toma como fecha numérica si día y mes son posibles; si no, son días de una lista
-        // mal puntuada (por ejemplo "24.25.26"). El año de 2 dígitos solo se acepta si no hay nombres de mes.
-        const hayMes = (t.match(/[A-Z]+/g) || []).some((w) => mesDe(w));
-        t = t.replace(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g, (r, y, m, d) =>
-          +m >= 1 && +m <= 12 && +d >= 1 && +d <= 31 ? num(+y, +m, +d, r) : r,
-        );
-        t = t.replace(/\b(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4}|\d{2})\b/g, (r, d, m, y) =>
-          +m >= 1 && +m <= 12 && +d >= 1 && +d <= 31 && (y.length === 4 || !hayMes) ? num(+y, +m, +d, r) : r,
-        );
-        // rangos "del 5 al 9": no se sabe qué días de clase son, se pide escribirlos uno a uno
-        const rg = t.match(/\b\d{1,2}\s+(?:AL|HASTA)\s+\d{1,2}\b/);
-        if (rg) res.err.push(`rango de fechas «${rg[0].toLowerCase()}»: escribir cada día de clase`);
-        // Lee en cualquier orden: "19, 26 de octubre", "octubre 19, 26", "2027 enero: 20, 27", mezclas
+        let t = t0.replace(ROTULOS, (r) => " ".repeat(r.length));
+        for (const regla of REGLAS_TEXTO) t = regla.aplica(t, ctx);
+
+        // tokens
+        const toks = [];
+        const re = /@(\d+)@|\d+|[A-Z]+|[,;\/.:&]|-/g;
+        let mt;
+        while ((mt = re.exec(t))) {
+          const w = mt[0],
+            s = mt.index;
+          let e = s + w.length,
+            k;
+          if (mt[1] !== undefined) {
+            k = { tp: "FN", i: +mt[1] };
+            e = s + fn[+mt[1]].len;
+          }
+          else if (/^\d+$/.test(w)) k = w.length === 4 ? { tp: "Y", n: +w } : w.length <= 2 ? { tp: "N", n: +w } : { tp: "X" };
+          else if (/^[A-Z]+$/.test(w)) {
+            const m = mesDe(w);
+            k = m ? { tp: "M", m } : w === "AL" || w === "HASTA" ? { tp: "R" } : w === "A" ? { tp: "A" } : { tp: "W" };
+          } else k = w === "-" ? { tp: "G" } : { tp: "S" };
+          toks.push({ ...k, w, s, e });
+        }
+
+        // estado
         let pend = [], // días leídos que aún no tienen mes
-          sinAnio = [], // fechas con mes pero sin año
+          sinAnio = [], // elementos con mes pero sin año
           mesSuelto = null, // mes visto antes de sus días ("mes días")
-          yAhead = null; // año escrito antes de las fechas ("2027 enero ...")
-        const poner = (m) => {
-          for (const d of pend) (yAhead ? res.fechas : sinAnio).push(yAhead ? { y: yAhead, m, d } : { m, d });
-          pend = [];
+          mesTok = null,
+          mesUsado = false,
+          yAhead = null, // año escrito antes de las fechas ("2027 enero ...")
+          yTok = null,
+          yUsado = false,
+          ultAnio = null,
+          esperaHasta = false,
+          desde = null, // inicio de un rango "28 de marzo al 2 de abril"
+          ultimo = null,
+          marcaSig = null;
+        const itemTok = {};
+        const nuevo = (it) => {
+          it.avisos = it.avisos || [];
+          it.conf = it.conf || "alta";
+          R.items.push(it);
+          return it;
         };
-        for (const tok of t.match(/\d+|[A-Z]+/g) || []) {
-          if (/^\d+$/.test(tok)) {
-            if (tok.length === 4) {
-              if (pend.length && mesSuelto) poner(mesSuelto);
-              if (pend.length) {
-                res.err.push(`días sin mes: ${pend.join(", ")}`);
+        const poner = (m, eMes, prefijo, tm) => {
+          let primero = true;
+          for (const p of pend) {
+            if (primero && desde) {
+              // "28 de marzo al 2 de abril": esta fecha es el final de un rango
+              desde.fin = { m, d: p.d };
+              if (yAhead) desde.fin.y = yAhead;
+              desde.tipo = "rango";
+              desde.regla = "R_RANGO_FECHAS";
+              desde.e = prefijo ? p.e : eMes;
+              if (!yAhead && !sinAnio.includes(desde)) sinAnio.push(desde); // su año se completa con el siguiente año escrito
+              desde = null;
+              primero = false;
+              continue;
+            }
+            primero = false;
+            const it = nuevo({
+              tipo: p.hasta ? "rango" : "fecha",
+              m,
+              d: p.d,
+              s: prefijo ? mesTok.s : p.s,
+              e: prefijo ? p.e : eMes,
+              regla: p.hasta ? "R_RANGO_DIAS" : "R_LISTA",
+              conf: p.conf,
+              avisos: p.avisos,
+            });
+            // fragmento propio: día(s) + mes, aunque la celda los comparta con otras fechas
+            it.frag = prefijo ? `${tm.w} ${t0.slice(p.s, p.e)}` : `${t0.slice(p.s, p.e)} ${tm.w}`;
+            if (p.hasta) it.fin = { m, d: p.hasta };
+            if (yAhead) {
+              it.y = yAhead;
+              if (it.fin) it.fin.y = yAhead;
+              yUsado = true;
+            } else sinAnio.push(it);
+            ultimo = it;
+          }
+          pend = [];
+          mesUsado = true;
+          ultAnio = null;
+        };
+        const mesSolo = () => {
+          const it = nuevo({ tipo: "mes", m: mesSuelto, s: mesTok.s, e: mesTok.e, regla: "R_MES" });
+          if (yAhead) {
+            it.y = yAhead;
+            yUsado = true;
+          } else sinAnio.push(it);
+        };
+
+        for (let i = 0; i < toks.length; i++) {
+          const tk = toks[i],
+            ant = toks[i - 1],
+            sig = toks[i + 1];
+
+          if (tk.tp === "N") {
+            if (tk.n < 1 || tk.n > 31) {
+              R.err.push(`número raro: ${tk.w}`);
+              continue;
+            }
+            if (esperaHasta && pend.length) {
+              const u = pend[pend.length - 1];
+              u.hasta = tk.n;
+              u.e = tk.e;
+              esperaHasta = false;
+              if (marcaSig) {
+                u.conf = "baja";
+                u.avisos.push(marcaSig);
+                marcaSig = null;
+              }
+              continue;
+            }
+            esperaHasta = false;
+            pend.push({ d: tk.n, s: tk.s, e: tk.e, conf: marcaSig ? "baja" : "alta", avisos: marcaSig ? [marcaSig] : [] });
+            marcaSig = null;
+          } else if (tk.tp === "X") {
+            R.err.push(`número raro: ${tk.w}`);
+          } else if (tk.tp === "Y") {
+            if (tk.n < o.anioMin || tk.n > o.anioMax) {
+              R.err.push(`año raro: ${tk.w}`);
+              continue;
+            }
+            // rango de años: 2026-2027
+            if ((ant?.tp === "G" || ant?.tp === "R") && toks[i - 2]?.tp === "Y" && yAhead === toks[i - 2].n && !yUsado && !sinAnio.length && !pend.length) {
+              nuevo({ tipo: "rango_anios", y: yAhead, fin: { y: tk.n }, s: toks[i - 2].s, e: tk.e, regla: "R_RANGO_ANIOS" });
+              yAhead = null;
+              continue;
+            }
+            if (pend.length && mesSuelto !== null) poner(mesSuelto, tk.e, true, mesTok);
+            if (mesSuelto !== null && !mesUsado && !pend.length) mesSolo();
+            if (pend.length) {
+              R.err.push(`días sin mes: ${pend.map((p) => p.d).join(", ")}`);
+              pend = [];
+            }
+            if (sinAnio.length) {
+              // el año escrito es el de la última fecha; si el mes "retrocede" (diciembre → enero), es el año anterior
+              const pts = [];
+              for (const it of sinAnio) {
+                pts.push(it);
+                if (it.fin && it.fin.y === undefined) pts.push(it.fin);
+              }
+              let ya = tk.n;
+              for (let j = pts.length - 1; j >= 0; j--) {
+                if (pts[j].y !== undefined) {
+                  ya = pts[j].y;
+                  continue;
+                }
+                if (j < pts.length - 1 && pts[j].m > pts[j + 1].m) ya--;
+                pts[j].y = ya;
+              }
+              sinAnio = [];
+              yAhead = null;
+              ultAnio = tk.n;
+            } else if (ultAnio === tk.n) {
+              /* el mismo año repetido justo después: se ignora */
+            } else {
+              if (yAhead !== null && !yUsado) nuevo({ tipo: "anio", y: yAhead, s: yTok.s, e: yTok.e, regla: "R_ANIO" });
+              yAhead = tk.n;
+              yTok = tk;
+              yUsado = false;
+              ultAnio = null;
+            }
+            mesSuelto = null;
+            mesUsado = false;
+          } else if (tk.tp === "M") {
+            const m = tk.m;
+            // rango de meses: marzo-abril · marzo al abril
+            if (!pend.length && mesSuelto !== null && !mesUsado && (ant?.tp === "G" || ant?.tp === "R")) {
+              const it = nuevo({ tipo: "rango_meses", m: mesSuelto, fin: { m }, s: mesTok.s, e: tk.e, regla: "R_RANGO_MESES" });
+              if (yAhead) {
+                it.y = it.fin.y = yAhead;
+                yUsado = true;
+              } else sinAnio.push(it);
+              mesSuelto = null;
+              mesUsado = false;
+              continue;
+            }
+            if (pend.length && mesSuelto !== null && m !== mesSuelto && ant?.tp === "W" && ant.w === "DE") {
+              // "octubre 19, 26 y 9 de noviembre": el último día es de noviembre; los demás, ¿de octubre o de noviembre?
+              if (pend.length >= 2) {
+                const msg = `los días antes de «de ${MESES[m - 1]}» pueden ser de ${MESES[mesSuelto - 1]} o de ${MESES[m - 1]}; escribir el mes junto a cada grupo de días`;
+                R.amb.push(msg);
+                const ult = pend.pop();
+                for (const p of [...pend, ult]) {
+                  p.conf = "baja";
+                  p.avisos.push(msg);
+                }
+                poner(mesSuelto, tk.s, true, mesTok);
+                pend = [ult];
+              } else if (!mesUsado) mesSolo();
+              poner(m, tk.e, false, tk);
+              mesSuelto = null;
+              mesUsado = false;
+            } else if (pend.length && mesSuelto !== null) {
+              // "mes días mes2 días": los días pendientes son del mes anterior
+              poner(mesSuelto, tk.s, true, mesTok);
+              mesSuelto = m === mesSuelto ? null : m;
+              mesTok = tk;
+              mesUsado = false;
+            } else if (pend.length) {
+              poner(m, tk.e, false, tk); // "días mes": los días pendientes son de este mes
+              mesSuelto = null;
+              mesUsado = false;
+            } else {
+              if (mesSuelto !== null && !mesUsado) mesSolo();
+              mesSuelto = m;
+              mesTok = tk;
+              mesUsado = false;
+            }
+          } else if (tk.tp === "R" || (tk.tp === "A" && ant?.tp === "N" && sig?.tp === "N")) {
+            // "del 5 al 9" · "28 de marzo al 2 de abril"
+            if (pend.length && sig?.tp === "N") esperaHasta = true;
+            else if (!pend.length && ultimo && ultimo.tipo === "fecha" && sig && sig.tp === "N") desde = ultimo;
+          } else if (tk.tp === "G") {
+            // guion entre dos números: ¿lista ("5-6-7") o rango ("15-20")? se decide por el contexto
+            if (ant?.tp === "N" && sig?.tp === "N" && pend.length) {
+              let n = 2;
+              for (let j = i + 1; toks[j + 1]?.tp === "G" && toks[j + 2]?.tp === "N"; j += 2) n++;
+              for (let j = i - 1; toks[j - 1]?.tp === "G" && toks[j - 2]?.tp === "N"; j -= 2) n++;
+              const a = ant.n,
+                b = sig.n;
+              if (n >= 3 || o.guion === "lista" || b === a + 1) {
+                /* lista: son días sueltos */
+              } else if (o.guion === "rango") esperaHasta = true;
+              else {
+                esperaHasta = true; // por defecto se lee como rango, pero se avisa que es ambiguo
+                const msg = `«${a}-${b}» puede ser un rango (del ${a} al ${b}) o solo los días ${a} y ${b}; escribir «${a} al ${b}» o «${a} y ${b}»`;
+                R.amb.push(msg);
+                marcaSig = msg;
+              }
+            }
+          } else if (tk.tp === "FN") {
+            if (pend.length) {
+              if (mesSuelto !== null) poner(mesSuelto, tk.s, true, mesTok);
+              else {
+                R.err.push(`días sin mes: ${pend.map((p) => p.d).join(", ")}`);
                 pend = [];
               }
-              if (sinAnio.length) {
-                // el año escrito es el de la última fecha; si el mes "retrocede" (diciembre → enero), es el año anterior
-                let ya = +tok;
-                for (let i = sinAnio.length - 1; i >= 0; i--) {
-                  if (i < sinAnio.length - 1 && sinAnio[i].m > sinAnio[i + 1].m) ya--;
-                  sinAnio[i].y = ya;
-                }
-                res.fechas.push(...sinAnio);
-                sinAnio = [];
-                yAhead = null;
-              } else yAhead = +tok;
-              mesSuelto = null;
-            } else {
-              const n = +tok;
-              if (n >= 1 && n <= 31) pend.push(n);
-              else res.err.push(`número raro: ${tok}`);
             }
-          } else {
-            const m = mesDe(tok);
-            if (!m) continue;
-            if (pend.length && mesSuelto) {
-              poner(mesSuelto); // "mes días mes2 días": los días pendientes son del mes anterior
-              mesSuelto = m;
-            } else if (pend.length) {
-              poner(m); // "días mes": los días pendientes son de este mes
-              mesSuelto = null;
-            } else mesSuelto = m;
+            mesSuelto = null;
+            mesUsado = false;
+            const f = fn[tk.i];
+            // rango entre fechas completas: 15/03/2026 - 20/03/2026
+            if ((ant?.tp === "G" || ant?.tp === "R") && toks[i - 2]?.tp === "FN" && itemTok[i - 2] && !itemTok[i - 2].fin) {
+              const a = itemTok[i - 2];
+              a.fin = { y: f.y, m: f.m, d: f.d };
+              a.tipo = "rango";
+              a.regla = "R_RANGO_FECHAS_COMPLETAS";
+              a.e = tk.e;
+              itemTok[i] = a;
+              continue;
+            }
+            const it = nuevo({ tipo: "fecha", y: f.y, m: f.m, d: f.d, inf: !!f.inf, s: tk.s, e: tk.e, regla: f.regla, conf: f.conf, avisos: f.avisos });
+            itemTok[i] = it;
+            ultimo = it;
           }
         }
-        if (pend.length && mesSuelto) poner(mesSuelto);
-        if (pend.length) res.err.push(`días sin mes: ${pend.join(", ")}`);
-        for (const x of sinAnio) {
-          x.inf = true;
-          res.fechas.push(x);
+        if (pend.length && mesSuelto !== null) poner(mesSuelto, t.length, true, mesTok);
+        else if (pend.length) {
+          if (yAhead !== null && !sinAnio.length)
+            R.amb.push(`«${yAhead}, ${pend.map((p) => p.d).join(", ")}» puede ser año y día, o un día sin mes; no se asume nada: escribir la fecha completa`);
+          else R.err.push(`días sin mes: ${pend.map((p) => p.d).join(", ")}`);
+          pend = [];
         }
-        if (!res.fechas.length && !res.err.length) res.err.push("no se encontró ninguna fecha");
+        if (mesSuelto !== null && !mesUsado) mesSolo();
+        if (yAhead !== null && !yUsado) nuevo({ tipo: "anio", y: yAhead, s: yTok.s, e: yTok.e, regla: "R_ANIO" });
+        for (const it of sinAnio) {
+          if (it.y !== undefined) continue;
+          it.inf = true;
+          if (it.conf === "alta") it.conf = "media";
+          it.avisos.push("sin año: se asume el más probable");
+        }
+
+        // validación del resultado
+        const hayFechas = R.items.some((it) => it.tipo === "fecha" || it.tipo === "rango");
+        for (const it of R.items) {
+          if (it.tipo === "mes") R.err.push(`solo indica el mes de ${MESES[it.m - 1]}${it.y ? " de " + it.y : ""}, faltan los días`);
+          else if (it.tipo === "rango_meses")
+            R.err.push(`solo indica un rango de meses (${MESES[it.m - 1]} a ${MESES[it.fin.m - 1]}), faltan los días`);
+          else if (!hayFechas && !R.amb.length && it.tipo === "anio") R.err.push(`solo indica el año ${it.y}, faltan los días`);
+          else if (!hayFechas && it.tipo === "rango_anios") R.err.push(`solo indica un rango de años (${it.y}-${it.fin.y}), faltan los días`);
+        }
+        if (!R.items.length && !R.err.length && !R.amb.length) R.err.push("no se encontró ninguna fecha");
+        return R;
+      }
+
+      /* días que cubre una fecha o rango. anioRef(m,d) da el año cuando la fecha no lo trae */
+      function expandirFecha(x, anioRef) {
+        const out = { dias: [], err: [] };
+        const y1 = x.y ?? anioRef(x.m, x.d);
+        const a = mk(y1, x.m, x.d);
+        if (!a) {
+          out.err.push(`fecha imposible: ${x.d}/${x.m}/${y1}`);
+          return out;
+        }
+        if (!x.fin) {
+          out.dias.push({ t: a, ext: true });
+          return out;
+        }
+        const y2 = x.fin.y ?? (x.fin.m < x.m || (x.fin.m === x.m && x.fin.d < x.d) ? y1 + 1 : y1);
+        const b = mk(y2, x.fin.m, x.fin.d);
+        if (!b) {
+          out.err.push(`fecha imposible: ${x.fin.d}/${x.fin.m}/${y2}`);
+          return out;
+        }
+        if (b < a) {
+          out.err.push(`rango en orden inverso: ${key(a)} → ${key(b)}`);
+          return out;
+        }
+        const n = Math.round((b - a) / 864e5);
+        if (n > 400) {
+          out.err.push(`rango demasiado largo (${n + 1} días): ${key(a)} → ${key(b)}`);
+          return out;
+        }
+        for (let i = 0; i <= n; i++) out.dias.push({ t: addD(a, i), ext: i === 0 || i === n, rg: true });
+        return out;
+      }
+
+      /* envoltura que usa el resto del programa */
+      function parseCelda(v, opc) {
+        const res = { fechas: [], err: [], amb: [], omit: false, items: [] };
+        if (v == null || clean(v) === "") return res;
+        if (typeof v === "number") {
+          const t0 = toDate(v);
+          if (t0) {
+            res.fechas.push({ y: t0.getUTCFullYear(), m: t0.getUTCMonth() + 1, d: t0.getUTCDate(), tipo: "fecha" });
+            return res;
+          }
+        }
+        const R = interpretarCelda(v, opc);
+        res.omit = R.omit;
+        res.err = R.err;
+        res.amb = R.amb;
+        res.items = R.items;
+        res.fechas = R.items.filter((it) => it.tipo === "fecha" || it.tipo === "rango");
         return res;
       }
+
+      /* resultado detallado de una expresión (lo que muestra el probador) */
+      const TIPO_TXT = {
+        fecha: "Fecha",
+        rango: "Rango de fechas",
+        mes: "Mes",
+        rango_meses: "Rango de meses",
+        anio: "Año",
+        rango_anios: "Rango de años",
+      };
+      function interpretarFecha(texto, opc) {
+        const R = interpretarCelda(texto, opc);
+        const items = R.items.map((it) => {
+          const av = [...it.avisos];
+          let inicio = null,
+            fin = null,
+            dias = null,
+            norm_ = null;
+          if (it.tipo === "fecha" || it.tipo === "rango") {
+            if (it.y) {
+              const r = expandirFecha(it, () => it.y);
+              av.push(...r.err);
+              if (r.dias.length) {
+                inicio = key(r.dias[0].t);
+                fin = key(r.dias[r.dias.length - 1].t);
+                dias = r.dias.length;
+                norm_ = it.tipo === "fecha" ? inicio : null;
+              }
+            } else av.push("no se puede normalizar sin el año");
+          } else if (it.tipo === "mes") norm_ = it.y ? `${it.y}-${pad2(it.m)}` : null;
+          else if (it.tipo === "anio") norm_ = String(it.y);
+          else if (it.tipo === "rango_meses") {
+            inicio = it.y ? `${it.y}-${pad2(it.m)}` : null;
+            fin = it.y ? `${it.fin.y ?? it.y}-${pad2(it.fin.m)}` : null;
+          } else if (it.tipo === "rango_anios") {
+            inicio = String(it.y);
+            fin = String(it.fin.y);
+            if (it.fin.y < it.y) av.push("rango en orden inverso");
+          }
+          const conf = av.some((a) => /imposible|inverso/.test(a)) ? "baja" : it.conf;
+          return {
+            tipo: TIPO_TXT[it.tipo],
+            fragmento: (it.frag ?? R.t0.slice(it.s, it.e)).trim().toLowerCase(),
+            regla: it.regla,
+            componentes: {
+              dia: it.d ?? null,
+              mes: it.m ?? null,
+              nombre_mes: it.m ? MESES[it.m - 1] : null,
+              anio: it.y ?? null,
+              ...(it.fin ? { fin_dia: it.fin.d ?? null, fin_mes: it.fin.m ?? null, fin_anio: it.fin.y ?? null } : {}),
+            },
+            normalizada: norm_,
+            inicio,
+            fin,
+            dias,
+            confianza: conf,
+            advertencias: av,
+          };
+        });
+        return { original: R.original, items, errores: R.err, ambiguedades: R.amb, omitida: R.omit };
+      }
+
+      /* en la planeación el guion casi siempre separa días ("03-04-05-06 junio"); si alguna celda de la hoja
+         encadena 3 o más números con guion, en toda la hoja un guion entre dos números es una lista */
+      const guionEsLista = (celdas) =>
+        celdas.some((v) => typeof v === "string" && /\b\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{1,2}\b/.test(norm(v)));
 
       function leerPlan(wb) {
         // La planeación puede venir repartida en varias hojas (por ejemplo ANÁLISIS / EJECUCIÓN / EVALUACIÓN).
@@ -1429,6 +1854,7 @@
           else if (lab.includes("EQUIPO DE GESTION CURRICULAR")) meta.equipo = clean(val);
           else if (lab.includes("CODIGO DEL PROYECTO")) meta.proy = clean(val);
         }
+        const optFecha = { guion: guionEsLista(rows.slice(h + 1).map((r) => (r ? r[cF] : null))) ? "lista" : null };
         const filas = [];
         rows.forEach((r, i) => {
           if (i <= h || !r) return;
@@ -1449,7 +1875,7 @@
             inst: cI >= 0 ? clean(r[cI]) : "",
             raw: typeof raw === "number" && toDate(raw) ? key(toDate(raw)).split("-").reverse().join("/") : clean(raw),
             num: typeof raw === "number" && !!toDate(raw),
-            p: parseCelda(raw),
+            p: parseCelda(raw, optFecha),
           });
         });
         // año asumido cuando la celda no lo trae
@@ -1461,19 +1887,16 @@
         const refT = addD(fromKey(ref), -45);
         for (const f of filas) {
           f.dates = [];
+          const anioRef = (m, d) => {
+            let y = fromKey(ref).getUTCFullYear();
+            const t = mk(y, m, d);
+            if (t && t < refT) y++;
+            return y;
+          };
           for (const x of f.p.fechas) {
-            let y = x.y;
-            if (!y) {
-              y = fromKey(ref).getUTCFullYear();
-              const t = mk(y, x.m, x.d);
-              if (t && t < refT) y++;
-            }
-            const t = mk(y, x.m, x.d);
-            if (!t) {
-              f.p.err.push(`fecha imposible: ${x.d}/${x.m}/${y}`);
-              continue;
-            }
-            f.dates.push({ k: key(t), inf: !!x.inf });
+            const r = expandirFecha(x, anioRef);
+            f.p.err.push(...r.err);
+            for (const d of r.dias) f.dates.push({ k: key(d.t), inf: !!x.inf, rg: !!d.rg, ext: d.ext });
           }
         }
         // Dentro de una celda las fechas van de menor a mayor: si una retrocede o se repite, suele ser un error de digitación
@@ -1643,7 +2066,10 @@
           for (const d of f.dates) {
             if (d.k < INICIO) continue;
             const prac = esPrac(f);
-            ses.push({ ...f, k: d.k, inf: d.inf, prac, why: motivos(d.k, prac ? null : fin) });
+            const why = motivos(d.k, prac ? null : fin);
+            // día intermedio de un rango ("del 5 al 9"): si cae en domingo, festivo, etc., simplemente ese día no hay clase
+            if (d.rg && !d.ext && why.length) continue;
+            ses.push({ ...f, k: d.k, inf: d.inf, prac, why });
           }
         ses.sort((a, b) => a.k.localeCompare(b.k) || String(a.hoja).localeCompare(String(b.hoja)) || a.fila - b.fila);
         const malas = ses.filter((s) => s.why.length);
@@ -1684,7 +2110,10 @@
           inf = filasRel.filter((f) => f.dates.some((d) => d.inf)),
           omit = filasRel.filter((f) => f.p.omit),
           swp = plan.filas.filter((f) => f.swap && f.dates.some((d) => d.k >= INICIO)),
-          ord = plan.filas.filter((f) => f.orden.some((o) => o.k >= INICIO));
+          ord = plan.filas.filter((f) => f.orden.some((o) => o.k >= INICIO)),
+          amb = filasRel.filter((f) => f.p.amb && f.p.amb.length),
+          rang = filasRel.filter((f) => f.p.items && f.p.items.some((i) => i.tipo === "rango"));
+        const cita = (x) => (x.length > 140 ? x.slice(0, 137) + "…" : x);
         const dmy = (k) => k.split("-").reverse().join("/");
         const okIcon = `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13" fill="var(--green)"/><path d="M8 14.5l4 4 8-9" stroke="#fff" stroke-width="3" fill="none"/></svg>`;
         const badIcon = `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 2l13 23H1z" fill="var(--red)"/><path d="M14 10v7" stroke="#fff" stroke-width="3"/><circle cx="14" cy="21" r="1.8" fill="#fff"/></svg>`;
@@ -1709,9 +2138,13 @@
         if (fi && !fi.jor)
           h += `<div class="warn">La ficha ${esc(fi.ficha)} no trae jornada en el archivo de ambientes; se validó de lunes a viernes.</div>`;
         for (const f of errs)
-          h += `<div class="warn">Fila ${f.filaTxt}: no pude leer bien «${esc(f.raw)}» (${esc(f.p.err.join("; "))}).</div>`;
+          h += `<div class="warn">Fila ${f.filaTxt}: no pude leer bien «${esc(cita(f.raw))}» (${esc(f.p.err.join("; "))}).</div>`;
         if (inf.length)
           h += `<div class="warn">Fila${inf.length > 1 ? "s" : ""} ${inf.map((f) => f.filaTxt).join(", ")}: las fechas no traen año; se asumió el año más probable según la fecha de elaboración.</div>`;
+        for (const f of amb)
+          h += `<div class="warn">Fila ${f.filaTxt}: la fecha «${esc(cita(f.raw))}» es ambigua: ${esc(f.p.amb.join("; "))}. Se leyó de la forma más probable; conviene aclararla.</div>`;
+        if (rang.length)
+          h += `<div class="warn">Fila${rang.length > 1 ? "s" : ""} ${rang.map((f) => f.filaTxt).join(", ")}: hay rangos de fechas («del 5 al 9»). Se validaron los extremos y los días intermedios que son de clase.</div>`;
         for (const f of ord)
           h += `<div class="warn">Fila ${f.filaTxt}: ${f.orden.filter((o) => o.k >= INICIO).map((o) => `${esc(corta(o.k))} aparece después de ${esc(corta(o.prev))}`).join("; ")}. Revisa si hay un error de digitación.</div>`;
         for (const f of swp)
@@ -1785,6 +2218,10 @@
           obs.push(
             `* ${f.comp || "Sin competencia"}: Fila ${f.filaTxt}, no es posible leer la fecha «${f.raw.length > 140 ? f.raw.slice(0, 137) + "…" : f.raw}» (${f.p.err.join("; ")}). Corregir el formato de la fecha.`,
           );
+        for (const f of amb)
+          obs.push(
+            `* ${f.comp || "Sin competencia"}: Fila ${f.filaTxt}, la fecha «${cita(f.raw)}» es ambigua: ${f.p.amb.join("; ")}. Aclarar cómo debe leerse.`,
+          );
         if (inf.length)
           obs.push(
             `* Fila${inf.length > 1 ? "s" : ""} ${inf.map((f) => f.filaTxt).join(", ")}: las fechas no indican el año. Escribir el año completo en cada fecha.`,
@@ -1841,6 +2278,37 @@
           )
           .finally(() => setTimeout(() => (b.textContent = o), 1600));
       }
+      /* ---------- probador de fechas ---------- */
+      function probar() {
+        const v = $("#probeIn").value;
+        const o = $("#probeOut");
+        if (!clean(v)) {
+          o.innerHTML = "";
+          return;
+        }
+        const R = interpretarFecha(v, { guion: guionEsLista([]) ? "lista" : null });
+        const conf = (c) => `<span class="tag ${c === "alta" ? "ok" : c === "baja" ? "no" : ""}" ${c === "media" ? 'style="background:var(--offbg)"' : ""}>${esc(c)}</span>`;
+        let h = `<p class="small mut" style="margin:0 0 6px">Texto original: <b>${esc(R.original)}</b></p>`;
+        if (R.omitida) h += `<div class="warn">Dice «a partir de…»: no es una lista de fechas y no se puede validar.</div>`;
+        if (R.items.length) {
+          h += `<table class="stack"><thead><tr><th>Tipo</th><th>Fragmento</th><th>Componentes</th><th>Normalizada (AAAA-MM-DD)</th><th>Confianza</th><th>Avisos</th></tr></thead><tbody>`;
+          for (const it of R.items) {
+            const c = it.componentes;
+            const comp = [c.dia ? `día ${c.dia}` : "", c.nombre_mes ? `mes ${c.nombre_mes} (${c.mes})` : "", c.anio ? `año ${c.anio}` : ""].filter(Boolean).join(" · ");
+            const rg = it.inicio && it.fin && it.inicio !== it.fin;
+            const nor = rg ? `${esc(it.inicio)} → ${esc(it.fin)}${it.dias ? ` (${it.dias} días)` : ""}` : esc(it.normalizada || it.inicio || "—");
+            h += `<tr><td>${esc(it.tipo)}</td><td>${esc(it.fragmento)}</td><td>${esc(comp)}</td><td class="d">${nor}</td><td>${conf(it.confianza)}</td><td>${esc(it.advertencias.join("; "))}</td></tr>`;
+          }
+          h += `</tbody></table>`;
+        }
+        for (const a of R.ambiguedades) h += `<div class="warn"><b>Ambigüedad:</b> ${esc(a)}</div>`;
+        for (const e of R.errores) h += `<div class="warn"><b>Problema:</b> ${esc(e)}</div>`;
+        o.innerHTML = h;
+      }
+      $("#probeBtn").addEventListener("click", probar);
+      $("#probeIn").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") probar();
+      });
       function drawHol() {
         const ys = new Set();
         if (plan) for (const f of plan.filas) for (const d of f.dates) ys.add(+d.k.slice(0, 4));
