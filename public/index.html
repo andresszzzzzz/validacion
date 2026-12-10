@@ -1321,7 +1321,12 @@
                 pend = [];
               }
               if (sinAnio.length) {
-                for (const x of sinAnio) x.y = +tok;
+                // el año escrito es el de la última fecha; si el mes "retrocede" (diciembre → enero), es el año anterior
+                let ya = +tok;
+                for (let i = sinAnio.length - 1; i >= 0; i--) {
+                  if (i < sinAnio.length - 1 && sinAnio[i].m > sinAnio[i + 1].m) ya--;
+                  sinAnio[i].y = ya;
+                }
                 res.fechas.push(...sinAnio);
                 sinAnio = [];
                 yAhead = null;
@@ -1471,6 +1476,12 @@
             f.dates.push({ k: key(t), inf: !!x.inf });
           }
         }
+        // Dentro de una celda las fechas van de menor a mayor: si una retrocede o se repite, suele ser un error de digitación
+        for (const f of filas) {
+          f.orden = [];
+          for (let i = 1; i < f.dates.length; i++)
+            if (f.dates[i].k <= f.dates[i - 1].k) f.orden.push({ k: f.dates[i].k, prev: f.dates[i - 1].k });
+        }
         // Una celda con formato de fecha puede venir con el día y el mes invertidos (07/01 en vez de 01/07).
         // Se compara con las filas vecinas (de texto) y, si la invertida encaja mucho mejor, se usa esa.
         const dias = (a, b) => Math.abs(fromKey(a) - fromKey(b)) / 864e5;
@@ -1512,12 +1523,15 @@
       /* ---------- emparejar ficha ---------- */
       const nucleo = (s) =>
         norm(s)
-          .replace(/^(TN|TO|TECNICO EN|TECNOLOGO EN|TECNICO|TECNOLOGO)\s+/, "")
+          .replace(/^(TN|TO|TECNICO EN|TECNOLOGO EN|TECNOLOGIA EN|TECNICO|TECNOLOGO|TECNOLOGIA)\s+/, "")
           .replace(/^(EN )/, "")
+          .split(" ")
+          .filter((w) => !["DE", "EN", "DEL", "LA", "LAS", "LOS", "EL", "Y", "E", "PARA", "CON"].includes(w))
+          .join(" ")
           .trim();
       const nivel = (s) => {
         const n = norm(s);
-        return /^(TN|TECNICO)/.test(n) ? "T" : /^(TO|TECNOLOGO)/.test(n) ? "G" : "";
+        return /^(TN|TECNICO)/.test(n) ? "T" : /^(TO|TECNOLOGO|TECNOLOGIA)/.test(n) ? "G" : "";
       };
       function puntaje(fi) {
         if (!plan) return 0;
@@ -1669,7 +1683,8 @@
         const errs = filasRel.filter((f) => f.p.err.length),
           inf = filasRel.filter((f) => f.dates.some((d) => d.inf)),
           omit = filasRel.filter((f) => f.p.omit),
-          swp = plan.filas.filter((f) => f.swap && f.dates.some((d) => d.k >= INICIO));
+          swp = plan.filas.filter((f) => f.swap && f.dates.some((d) => d.k >= INICIO)),
+          ord = plan.filas.filter((f) => f.orden.some((o) => o.k >= INICIO));
         const dmy = (k) => k.split("-").reverse().join("/");
         const okIcon = `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13" fill="var(--green)"/><path d="M8 14.5l4 4 8-9" stroke="#fff" stroke-width="3" fill="none"/></svg>`;
         const badIcon = `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 2l13 23H1z" fill="var(--red)"/><path d="M14 10v7" stroke="#fff" stroke-width="3"/><circle cx="14" cy="21" r="1.8" fill="#fff"/></svg>`;
@@ -1697,6 +1712,8 @@
           h += `<div class="warn">Fila ${f.filaTxt}: no pude leer bien «${esc(f.raw)}» (${esc(f.p.err.join("; "))}).</div>`;
         if (inf.length)
           h += `<div class="warn">Fila${inf.length > 1 ? "s" : ""} ${inf.map((f) => f.filaTxt).join(", ")}: las fechas no traen año; se asumió el año más probable según la fecha de elaboración.</div>`;
+        for (const f of ord)
+          h += `<div class="warn">Fila ${f.filaTxt}: ${f.orden.filter((o) => o.k >= INICIO).map((o) => `${esc(corta(o.k))} aparece después de ${esc(corta(o.prev))}`).join("; ")}. Revisa si hay un error de digitación.</div>`;
         for (const f of swp)
           h += `<div class="warn">Fila ${f.filaTxt}: la celda está en formato de fecha y dice ${esc(dmy(f.swap.de))}; por las filas vecinas parece ser ${esc(dmy(f.swap.a))} (día y mes invertidos). Se validó como ${esc(dmy(f.swap.a))}.</div>`;
         if (omit.length)
@@ -1771,6 +1788,10 @@
         if (inf.length)
           obs.push(
             `* Fila${inf.length > 1 ? "s" : ""} ${inf.map((f) => f.filaTxt).join(", ")}: las fechas no indican el año. Escribir el año completo en cada fecha.`,
+          );
+        for (const f of ord)
+          obs.push(
+            `* ${f.comp || "Sin competencia"}: Fila ${f.filaTxt}, las fechas no van en orden (${f.orden.filter((o) => o.k >= INICIO).map((o) => `${corta(o.k)} aparece después de ${corta(o.prev)}`).join("; ")}). Revisar si hay un error de digitación.`,
           );
         for (const f of swp)
           obs.push(
