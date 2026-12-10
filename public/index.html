@@ -1278,6 +1278,11 @@
           res.omit = true;
           return res;
         }
+        // rótulos con número que no son fechas: "Guía 29", "GUIA No. 33", "Actividad 3", "Sesión 4"...
+        t = t.replace(
+          /\b(?:GUIAS?|ACTIVIDAD(?:ES)?|SESION(?:ES)?|TALLER(?:ES)?|SEMANA|UNIDAD|MODULO|TEMA|EVIDENCIA|RAP|RAE)\s*(?:NO\b\.?|NRO\.?|NUM\.?|N[°º]|#)?\s*\d+\b/g,
+          " ",
+        );
         // fechas numéricas dentro del texto: 19/10/2026, 19-10-26, 2026-10-19
         const num = (y, m, d, raw) => {
           if (y < 100) y += 2000;
@@ -1296,8 +1301,8 @@
           +m >= 1 && +m <= 12 && +d >= 1 && +d <= 31 && (y.length === 4 || !hayMes) ? num(+y, +m, +d, r) : r,
         );
         // rangos "del 5 al 9": no se sabe qué días de clase son, se pide escribirlos uno a uno
-        const rg = t.match(/\b\d{1,2}\s*(?:-|AL|HASTA)\s*\d{1,2}\b/);
-        if (rg && !/\d\s*-\s*\d+\s*-\s*\d/.test(t)) res.err.push(`rango de fechas «${rg[0].toLowerCase()}»: escribir cada día de clase`);
+        const rg = t.match(/\b\d{1,2}\s+(?:AL|HASTA)\s+\d{1,2}\b/);
+        if (rg) res.err.push(`rango de fechas «${rg[0].toLowerCase()}»: escribir cada día de clase`);
         // Lee en cualquier orden: "19, 26 de octubre", "octubre 19, 26", "2027 enero: 20, 27", mezclas
         let pend = [], // días leídos que aún no tienen mes
           sinAnio = [], // fechas con mes pero sin año
@@ -1350,25 +1355,63 @@
       }
 
       function leerPlan(wb) {
-        const name =
-          wb.SheetNames.find((n) => norm(n).includes("PLANEACION")) || wb.SheetNames[wb.SheetNames.length - 1];
-        const { rows, off } = rowsOf(wb.Sheets[name]);
-        const h = rows.findIndex(
-          (r) => r && r.some((c) => norm(c) === "COMPETENCIA") && r.some((c) => norm(c).includes("RESULTADOS")),
-        );
+        // busca la hoja de planeación por su contenido (no por el nombre): primero las que se llaman
+        // "planeación", luego el resto, y se queda con la primera que tenga los encabezados
+        const esPlan = (r) =>
+          r &&
+          r.some((c) => norm(c) === "COMPETENCIA") &&
+          r.some((c) => /RESULTADOS|SABERES|OBSERVACIONES|^FECHA/.test(norm(c)));
+        const orden = [
+          ...wb.SheetNames.filter((n) => norm(n).includes("PLANEACION")),
+          ...wb.SheetNames.filter((n) => !norm(n).includes("PLANEACION")),
+        ];
+        let name = null,
+          rows = null,
+          off = 0,
+          h = -1;
+        for (const n of orden) {
+          const L = rowsOf(wb.Sheets[n]);
+          const i = L.rows.findIndex(esPlan);
+          if (i >= 0) {
+            name = n;
+            rows = L.rows;
+            off = L.off;
+            h = i;
+            break;
+          }
+        }
         if (h < 0)
           throw new Error(
-            "No encontré la fila de encabezados (COMPETENCIA / RESULTADOS DE APRENDIZAJE) en la hoja de planeación.",
+            "No encontré la fila de encabezados (COMPETENCIA / RESULTADOS DE APRENDIZAJE) en ninguna hoja del archivo.",
           );
         const H = rows[h],
           H2 = rows[h + 1] || [];
-        let cF = findCol(H, (s) => s.startsWith("FECHA"));
-        if (cF < 0) cF = findCol(H, (s) => s.includes("OBSERVACIONES"));
-        if (cF < 0) throw new Error("No encontré la columna de fechas (OBSERVACIONES o FECHA).");
+        // columna de fechas: entre las candidatas (FECHA..., OBSERVACIONES) se elige la que más
+        // celdas con fechas trae; así no se confunde con columnas como "fecha inicio" / "fecha fin"
+        const cands = [];
+        H.forEach((c, i) => {
+          const n = norm(c);
+          if (n.startsWith("FECHA") || n.includes("OBSERVACIONES")) cands.push(i);
+        });
+        if (!cands.length) throw new Error("No encontré la columna de fechas (OBSERVACIONES o FECHA).");
+        let cF = cands[0],
+          mejor = -1;
+        for (const i of cands) {
+          const n = norm(H[i]);
+          let cuenta = 0;
+          for (const r of rows.slice(h + 1)) if (r && r[i] != null && parseCelda(r[i]).fechas.length) cuenta++;
+          // en empate gana "OBSERVACIONES"/"FECHA(S)" frente a "fecha inicio" o "fecha fin"
+          const extra = /INICIO|FIN\b/.test(n) ? 0 : 0.5;
+          if (cuenta + extra > mejor) {
+            mejor = cuenta + extra;
+            cF = i;
+          }
+        }
         let cI = findCol(H, (s) => s.includes("INSTRUCTOR"));
         if (cI < 0) cI = findCol(H2, (s) => s.includes("INSTRUCTOR"));
         const cC = findCol(H, (s) => s === "COMPETENCIA"),
-          cR = findCol(H, (s) => s.includes("RESULTADOS")),
+          cR0 = findCol(H, (s) => s.includes("RESULTADOS")),
+          cR = cR0 >= 0 ? cR0 : cC + 1,
           cA = findCol(H, (s) => s.startsWith("FASE"));
         const meta = { prog: "", elab: null, equipo: "", proy: "" };
         for (const r of rows.slice(0, h)) {
@@ -1398,7 +1441,8 @@
             comp,
             ra: clean(r[cR]),
             inst: cI >= 0 ? clean(r[cI]) : "",
-            raw: clean(raw),
+            raw: typeof raw === "number" && toDate(raw) ? key(toDate(raw)).split("-").reverse().join("/") : clean(raw),
+            num: typeof raw === "number" && !!toDate(raw),
             p: parseCelda(raw),
           });
         });
@@ -1426,6 +1470,41 @@
             f.dates.push({ k: key(t), inf: !!x.inf });
           }
         }
+        // Una celda con formato de fecha puede venir con el día y el mes invertidos (07/01 en vez de 01/07).
+        // Se compara con las filas vecinas (de texto) y, si la invertida encaja mucho mejor, se usa esa.
+        const dias = (a, b) => Math.abs(fromKey(a) - fromKey(b)) / 864e5;
+        filas.forEach((f, i) => {
+          if (!f.num || f.dates.length !== 1) return;
+          const k = f.dates[0].k,
+            [y, m, d] = k.split("-").map(Number);
+          if (d > 12 || d === m) return;
+          const alt = mk(y, d, m);
+          if (!alt) return;
+          const ka = key(alt);
+          let prev = null,
+            next = null;
+          for (let j = i - 1; j >= 0; j--)
+            if (filas[j].dates.length && !filas[j].num) {
+              prev = filas[j].dates[filas[j].dates.length - 1].k;
+              break;
+            }
+          for (let j = i + 1; j < filas.length; j++)
+            if (filas[j].dates.length && !filas[j].num) {
+              next = filas[j].dates[0].k;
+              break;
+            }
+          const vec = [prev, next].filter(Boolean);
+          if (!vec.length) return;
+          // ventana de fechas esperadas entre la fila anterior y la siguiente (con 10 días de margen)
+          const lo = vec.reduce((a, b) => (a < b ? a : b)),
+            hi = vec.reduce((a, b) => (a > b ? a : b)),
+            mar = vec.length === 1 ? 30 : 10;
+          const dentro = (x) => dias(x, lo) <= mar || dias(x, hi) <= mar || (x >= lo && x <= hi);
+          if (dentro(ka) && !dentro(k)) {
+            f.swap = { de: k, a: ka };
+            f.dates[0].k = ka;
+          }
+        });
         return { hoja: name, meta, filas };
       }
 
@@ -1501,8 +1580,13 @@
         if (d === 0) r.push("Domingo");
         else if (!diasOK().includes(d))
           r.push(d === 6 ? "Sábado (solo hay clase los sábados en jornada noche)" : `No se trabaja los ${DIAS[d]}`);
-        if (F.map[k]) r.push(`Festivo: ${F.map[k]}`);
-        if (F.santa[k]) r.push("Semana Santa (de jueves a domingo no hay clase)");
+        if (F.map[k] && !(F.santa[k] && /SANTO/.test(norm(F.map[k])))) r.push(`Festivo: ${F.map[k]}`);
+        if (F.santa[k])
+          r.push(
+            F.map[k] && /SANTO/.test(norm(F.map[k]))
+              ? `${F.map[k]} (Semana Santa: de jueves a domingo no hay clase)`
+              : "Semana Santa (de jueves a domingo no hay clase)",
+          );
         if (enVac(k)) r.push(VAC.n);
         for (const p of cfg.pers) if (p.a && p.b && k >= p.a && k <= p.b) r.push(p.n || "Periodo sin clase");
         if (fin && k > fin) r.push("Después de la fecha fin lectiva");
@@ -1583,7 +1667,9 @@
         const filasRel = plan.filas.filter(esRel);
         const errs = filasRel.filter((f) => f.p.err.length),
           inf = filasRel.filter((f) => f.dates.some((d) => d.inf)),
-          omit = filasRel.filter((f) => f.p.omit);
+          omit = filasRel.filter((f) => f.p.omit),
+          swp = plan.filas.filter((f) => f.swap && f.dates.some((d) => d.k >= INICIO));
+        const dmy = (k) => k.split("-").reverse().join("/");
         const okIcon = `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="13" fill="var(--green)"/><path d="M8 14.5l4 4 8-9" stroke="#fff" stroke-width="3" fill="none"/></svg>`;
         const badIcon = `<svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><path d="M14 2l13 23H1z" fill="var(--red)"/><path d="M14 10v7" stroke="#fff" stroke-width="3"/><circle cx="14" cy="21" r="1.8" fill="#fff"/></svg>`;
         const todoOk = !malas.length && finOk;
@@ -1610,6 +1696,8 @@
           h += `<div class="warn">Fila ${f.fila}: no pude leer bien «${esc(f.raw)}» (${esc(f.p.err.join("; "))}).</div>`;
         if (inf.length)
           h += `<div class="warn">Fila${inf.length > 1 ? "s" : ""} ${inf.map((f) => f.fila).join(", ")}: las fechas no traen año; se asumió el año más probable según la fecha de elaboración.</div>`;
+        for (const f of swp)
+          h += `<div class="warn">Fila ${f.fila}: la celda está en formato de fecha y dice ${esc(dmy(f.swap.de))}; por las filas vecinas parece ser ${esc(dmy(f.swap.a))} (día y mes invertidos). Se validó como ${esc(dmy(f.swap.a))}.</div>`;
         if (omit.length)
           h += `<div class="warn">Fila${omit.length > 1 ? "s" : ""} ${omit.map((f) => f.fila).join(", ")}: «${esc(omit[0].raw)}» no es una lista de días; no se valida.</div>`;
         if (!ses.length)
@@ -1677,11 +1765,15 @@
         // otros problemas de la planeación (celdas ilegibles, sin año, no válidas)
         for (const f of errs)
           obs.push(
-            `* ${f.comp || "Sin competencia"}: Fila ${f.fila}, no es posible leer la fecha «${f.raw}» (${f.p.err.join("; ")}). Corregir el formato de la fecha.`,
+            `* ${f.comp || "Sin competencia"}: Fila ${f.fila}, no es posible leer la fecha «${f.raw.length > 140 ? f.raw.slice(0, 137) + "…" : f.raw}» (${f.p.err.join("; ")}). Corregir el formato de la fecha.`,
           );
         if (inf.length)
           obs.push(
             `* Fila${inf.length > 1 ? "s" : ""} ${inf.map((f) => f.fila).join(", ")}: las fechas no indican el año. Escribir el año completo en cada fecha.`,
+          );
+        for (const f of swp)
+          obs.push(
+            `* ${f.comp || "Sin competencia"}: Fila ${f.fila}, la celda está en formato de fecha y dice ${dmy(f.swap.de)}, pero por las filas vecinas parece ser ${dmy(f.swap.a)}. Revisar que no estén invertidos el día y el mes (escribir la fecha como texto).`,
           );
         if (omit.length)
           obs.push(
