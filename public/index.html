@@ -650,6 +650,8 @@
               <button type="button" id="probeBtn">Interpretar</button>
             </div>
             <div id="probeOut" class="scroll" style="margin-top: 12px"></div>
+            <button type="button" id="testBtn" style="margin-top: 12px">Correr las 10 pruebas obligatorias</button>
+            <div id="testOut" class="scroll" style="margin-top: 12px"></div>
           </div>
         </details>
       </div>
@@ -1407,10 +1409,11 @@
           mesSuelto = null, // mes visto antes de sus días ("mes días")
           mesTok = null,
           mesUsado = false,
-          yAhead = null, // año escrito antes de las fechas ("2027 enero ...")
+          yAhead = null, // año escrito antes de las fechas ("2027 enero ..." o "diciembre 2027: ...")
           yTok = null,
           yUsado = false,
           ultAnio = null,
+          ultMY = null, // último mes/año colocado con el año de encabezado (para detectar diciembre → enero)
           esperaHasta = false,
           desde = null, // inicio de un rango "28 de marzo al 2 de abril"
           ultimo = null,
@@ -1452,8 +1455,21 @@
             it.frag = prefijo ? `${tm.w} ${t0.slice(p.s, p.e)}` : `${t0.slice(p.s, p.e)} ${tm.w}`;
             if (p.hasta) it.fin = { m, d: p.hasta };
             if (yAhead) {
-              it.y = yAhead;
-              if (it.fin) it.fin.y = yAhead;
+              let yy = yAhead;
+              if (ultMY) {
+                yy = ultMY.y;
+                if (m < ultMY.m) {
+                  // diciembre → enero sin año: cambio de año implícito, se avisa en vez de asumirlo en silencio
+                  yy++;
+                  const msg = `«${MESES[m - 1]}» viene después de ${MESES[ultMY.m - 1]} ${ultMY.y} y no trae año: puede ser ${yy - 1} o ${yy}; se asumió ${yy}. Escribir el año`;
+                  it.avisos.push(msg);
+                  if (it.conf === "alta") it.conf = "media";
+                  if (!R.amb.includes(msg)) R.amb.push(msg);
+                }
+              }
+              it.y = yy;
+              if (it.fin) it.fin.y = yy;
+              ultMY = { m, y: yy };
               yUsado = true;
             } else sinAnio.push(it);
             ultimo = it;
@@ -1508,6 +1524,16 @@
               yAhead = null;
               continue;
             }
+            // "Diciembre 2027: 14, 15, 16": el año encabeza el mes y vale para los días que siguen
+            if (!pend.length && mesSuelto !== null && !mesUsado && !sinAnio.length) {
+              if (yAhead !== null && !yUsado) nuevo({ tipo: "anio", y: yAhead, s: yTok.s, e: yTok.e, regla: "R_ANIO" });
+              yAhead = tk.n;
+              yTok = tk;
+              yUsado = false;
+              ultMY = null;
+              ultAnio = null;
+              continue;
+            }
             if (pend.length && mesSuelto !== null) poner(mesSuelto, tk.e, true, mesTok);
             if (mesSuelto !== null && !mesUsado && !pend.length) mesSolo();
             if (pend.length) {
@@ -1527,7 +1553,13 @@
                   ya = pts[j].y;
                   continue;
                 }
-                if (j < pts.length - 1 && pts[j].m > pts[j + 1].m) ya--;
+                if (j < pts.length - 1 && pts[j].m > pts[j + 1].m) {
+                  ya--;
+                  if (pts[j].avisos) {
+                    pts[j].avisos.push(`cambio de año implícito (${MESES[pts[j].m - 1]} → ${MESES[pts[j + 1].m - 1]}): se asumió ${ya}; verificar`);
+                    if (pts[j].conf === "alta") pts[j].conf = "media";
+                  }
+                }
                 pts[j].y = ya;
               }
               sinAnio = [];
@@ -1540,6 +1572,7 @@
               yAhead = tk.n;
               yTok = tk;
               yUsado = false;
+              ultMY = null;
               ultAnio = null;
             }
             mesSuelto = null;
@@ -1729,6 +1762,7 @@
       };
       function interpretarFecha(texto, opc) {
         const R = interpretarCelda(texto, opc);
+        const todas = []; // todos los días completos (AAAA-MM-DD), en el orden en que aparecen
         const items = R.items.map((it) => {
           const av = [...it.avisos];
           let inicio = null,
@@ -1739,6 +1773,7 @@
             if (it.y) {
               const r = expandirFecha(it, () => it.y);
               av.push(...r.err);
+              todas.push(...r.dias.map((d) => key(d.t)));
               if (r.dias.length) {
                 inicio = key(r.dias[0].t);
                 fin = key(r.dias[r.dias.length - 1].t);
@@ -1776,7 +1811,33 @@
             advertencias: av,
           };
         });
-        return { original: R.original, items, errores: R.err, ambiguedades: R.amb, omitida: R.omit };
+        // año o mes solos son expresiones válidas; solo no sirven para validar clases (nota informativa)
+        const info = R.err.filter((e) => /^solo indica/.test(e));
+        const errores = R.err.filter((e) => !/^solo indica/.test(e));
+        const vistos = new Set(),
+          dup = new Set();
+        for (const k of todas) (vistos.has(k) ? dup : vistos).add(k);
+        const advertencias = [...dup].map((k) => `fecha repetida: ${k}`);
+        const invalido = errores.length || items.some((i) => i.advertencias.some((a) => /imposible|inverso/.test(a)));
+        const estado = invalido
+          ? "Inválido"
+          : R.amb.length
+            ? "Ambigua: requiere aclaración"
+            : advertencias.length || items.some((i) => i.advertencias.length || i.confianza !== "alta")
+              ? "Válido con advertencias"
+              : "Válido";
+        return {
+          original: R.original,
+          items,
+          errores,
+          ambiguedades: R.amb,
+          informativos: info,
+          omitida: R.omit,
+          fechas: todas,
+          cantidad: todas.length,
+          advertencias,
+          estado,
+        };
       }
 
       /* en la planeación el guion casi siempre separa días ("03-04-05-06 junio"); si alguna celda de la hoja
@@ -2289,6 +2350,7 @@
         const R = interpretarFecha(v, { guion: guionEsLista([]) ? "lista" : null });
         const conf = (c) => `<span class="tag ${c === "alta" ? "ok" : c === "baja" ? "no" : ""}" ${c === "media" ? 'style="background:var(--offbg)"' : ""}>${esc(c)}</span>`;
         let h = `<p class="small mut" style="margin:0 0 6px">Texto original: <b>${esc(R.original)}</b></p>`;
+        h += `<p style="margin:0 0 8px"><b>Estado:</b> ${esc(R.estado)} · <b>Fechas:</b> ${R.cantidad}${R.cantidad ? `<br><code>${esc(R.fechas.join(", "))}</code>` : ""}</p>`;
         if (R.omitida) h += `<div class="warn">Dice «a partir de…»: no es una lista de fechas y no se puede validar.</div>`;
         if (R.items.length) {
           h += `<table class="stack"><thead><tr><th>Tipo</th><th>Fragmento</th><th>Componentes</th><th>Normalizada (AAAA-MM-DD)</th><th>Confianza</th><th>Avisos</th></tr></thead><tbody>`;
@@ -2303,12 +2365,47 @@
         }
         for (const a of R.ambiguedades) h += `<div class="warn"><b>Ambigüedad:</b> ${esc(a)}</div>`;
         for (const e of R.errores) h += `<div class="warn"><b>Problema:</b> ${esc(e)}</div>`;
+        for (const a of R.advertencias) h += `<div class="warn"><b>Aviso:</b> ${esc(a)}</div>`;
+        for (const a of R.informativos) h += `<div class="warn">Nota: ${esc(a)} (no sirve para validar clases, pero la expresión es válida).</div>`;
         o.innerHTML = h;
       }
       $("#probeBtn").addEventListener("click", probar);
       $("#probeIn").addEventListener("keydown", (e) => {
         if (e.key === "Enter") probar();
       });
+
+      /* ---------- pruebas obligatorias del motor de fechas ---------- */
+      const rg = (a, b) => {
+        const o = [];
+        for (let t = fromKey(a); key(t) <= b; t = addD(t, 1)) o.push(key(t));
+        return o;
+      };
+      const PRUEBAS = [
+        ["Diciembre 2027: 14, 15, 16", ["2027-12-14", "2027-12-15", "2027-12-16"]],
+        ["Junio 23, 29, 30 julio 06, 07, 13, 14, 21 del 2027", ["2027-06-23", "2027-06-29", "2027-06-30", "2027-07-06", "2027-07-07", "2027-07-13", "2027-07-14", "2027-07-21"]],
+        ["Julio 23, 29, 30 agosto 05, 06, 12, 13, 19, 20 del 2027", ["2027-07-23", "2027-07-29", "2027-07-30", "2027-08-05", "2027-08-06", "2027-08-12", "2027-08-13", "2027-08-19", "2027-08-20"]],
+        ["Julio 27, 28 agosto 03, 04, 10, 11 del 2027", ["2027-07-27", "2027-07-28", "2027-08-03", "2027-08-04", "2027-08-10", "2027-08-11"]],
+        ["15, 16 de marzo de 2026", ["2026-03-15", "2026-03-16"]],
+        ["2026, 2027, 2028", ["2026", "2027", "2028"]],
+        ["15/03/2026 - 20/03/2026", rg("2026-03-15", "2026-03-20")],
+        ["Diciembre 2027: 28, 29, 30, 31; enero 2028: 3, 4", ["2027-12-28", "2027-12-29", "2027-12-30", "2027-12-31", "2028-01-03", "2028-01-04"]],
+        ["Marzo-abril de 2027", ["2027-03→2027-04"]],
+        ["Junio 01,02,08,09,15,16,22 del 2027", ["2027-06-01", "2027-06-02", "2027-06-08", "2027-06-09", "2027-06-15", "2027-06-16", "2027-06-22"]],
+      ];
+      $("#testBtn").addEventListener("click", () => {
+        let ok = 0;
+        const filas = PRUEBAS.map(([txt, esp], i) => {
+          const R = interpretarFecha(txt);
+          const act = R.fechas.length
+            ? R.fechas
+            : R.items.map((x) => x.normalizada || (x.inicio && x.fin ? `${x.inicio}→${x.fin}` : "?"));
+          const pasa = JSON.stringify(act) === JSON.stringify(esp) && !/Inválido|Ambigua/.test(R.estado);
+          if (pasa) ok++;
+          return `<tr><td>${i + 1}</td><td>${esc(txt)}</td><td>${esc(act.join(", "))}</td><td><span class="tag ${pasa ? "ok" : "no"}">${pasa ? "OK" : "FALLA"}</span> ${esc(R.estado)}</td></tr>`;
+        });
+        $("#testOut").innerHTML = `<p><b>${ok}/${PRUEBAS.length} pruebas correctas</b></p><table class="stack"><thead><tr><th>#</th><th>Entrada</th><th>Resultado</th><th>Estado</th></tr></thead><tbody>${filas.join("")}</tbody></table>`;
+      });
+
       function drawHol() {
         const ys = new Set();
         if (plan) for (const f of plan.filas) for (const d of f.dates) ys.add(+d.k.slice(0, 4));
